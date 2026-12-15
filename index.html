@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Rift Craft</title>
+  <meta name="theme-color" content="#1A110B" id="metaThemeColor" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Rift Craft" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top HUD -->
+    <header class="hud">
+      <div class="hud-col hud-left">
+        <div class="stat-row">
+          <span class="stat-label" id="lblScore">WYNIK</span>
+          <span class="stat-val accent" id="valScore">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label" id="lblBest">REKORD</span>
+          <span class="stat-val" id="valBest">0</span>
+        </div>
+      </div>
+
+      <div class="hud-col hud-center">
+        <div class="stat-row center">
+          <span class="stat-label" id="lblTime">CZAS</span>
+          <span class="stat-val" id="valTime">00:00</span>
+        </div>
+        <div class="sub-meta" id="valMeta">POZ. 1 • Kanion</div>
+      </div>
+
+      <div class="hud-next">
+        <span class="stat-label" id="lblNext">NAST.</span>
+        <canvas id="nextCanvas" width="44" height="44"></canvas>
+      </div>
+
+      <div class="hud-actions">
+        <button class="icon-btn" id="btnPause" aria-label="Pause">⏸</button>
+        <button class="icon-btn" id="btnSettings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <!-- Main 25x50 Board -->
+    <main class="board-wrap">
+      <canvas id="boardCanvas"></canvas>
+      <div id="bonusBanner" class="bonus-banner hidden"></div>
+    </main>
+
+    <!-- Ergonomic Bottom Controls -->
+    <footer class="controls">
+      <div class="left-cluster">
+        <button class="ctrl-btn" id="btnLeft" aria-label="Left">◀</button>
+        <button class="ctrl-btn ctrl-drop" id="btnDrop" aria-label="Fast Drop">
+          <span class="ctrl-icon">▼</span>
+          <span class="ctrl-text" id="lblDrop">SZYBKO</span>
+        </button>
+        <button class="ctrl-btn" id="btnRight" aria-label="Right">▶</button>
+      </div>
+      <button class="ctrl-btn ctrl-rotate" id="btnRotate" aria-label="Rotate">
+        <span class="ctrl-icon">↻</span>
+        <span class="ctrl-text" id="lblRotate">OBRÓT</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- Pause / Game Over Modal -->
+  <div id="overlayModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="modalTitle">PAUZA</h2>
+      <p id="modalSubtitle"></p>
+      <button class="primary-btn" id="modalPrimaryBtn">Wznów</button>
+      <button class="secondary-btn hidden" id="modalSecondaryBtn">Nowa gra</button>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card settings-card">
+      <h2 id="lblSettingsTitle">Ustawienia</h2>
+
+      <div class="setting-section">
+        <div class="section-title" id="lblMaterialSec">Materiał planszy i klocków</div>
+        <div class="material-grid" id="materialGrid"></div>
+      </div>
+
+      <div class="setting-section">
+        <div class="section-title" id="lblHapticsSec">Haptyka (wibracje)</div>
+        <div class="segmented-row" id="hapticRow"></div>
+      </div>
+
+      <div class="setting-section row-between">
+        <div>
+          <div class="section-title" id="lblSoundSec">Dźwięki</div>
+          <div class="section-sub" id="lblSoundStatus">Włączone</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chkSound" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-section">
+        <div class="section-title" id="lblLangSec">Język interfejsu</div>
+        <div class="segmented-row" id="langRow"></div>
+      </div>
+
+      <hr class="divider" />
+
+      <div class="setting-section author-box">
+        <div class="section-title" id="lblAuthorSec">O autorze</div>
+        <div class="author-name">Miłosz Krysiński</div>
+        <div class="author-email">krysinski.milosz@gmail.com</div>
+      </div>
+
+      <button class="primary-btn" id="btnCloseSettings">Zamknij</button>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
