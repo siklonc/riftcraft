@@ -1,13 +1,13 @@
 {
   "name": "Rift Craft",
   "short_name": "Rift Craft",
-  "description": "Puzzle block game with natural materials, carved rifts, and material-specific physics.",
+  "description": "Tactile block puzzle game with natural materials, carved rifts, bombs, acorns, and material-specific physics.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#1A110B",
-  "theme_color": "#1A110B",
+  "background_color": "#160E09",
+  "theme_color": "#160E09",
   "icons": [
     {
       "src": "./icons/icon-192.png",

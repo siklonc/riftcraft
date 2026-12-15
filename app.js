@@ -1,77 +1,113 @@
 (() => {
   'use strict';
 
-  // --- Constants ---
-  const COLS = 25;
-  const ROWS = 50;
-  const INITIAL_PATTERN_HEIGHT = 35;
-  const RISING_PATTERN_HEIGHT = 25;
-  const CELL_EMPTY = 0;
-  const CELL_TERRAIN = 1;
-  const CELL_PLACED = 2;
+  // --- Board & Gameplay Constants (20x40) ---
+  const COLS = 20;
+  const ROWS = 40;
+  const INITIAL_PATTERN_HEIGHT = 28;
+  const RISING_PATTERN_HEIGHT = 20;
+  const CELL_EMPTY = 0; // solid cells store (gen + 1), so 1 = gen 0 (original), 2 = gen 1, etc.
+  const SPECIAL_CYCLE = 30;
+  const CIRCLE_RADIUS_SQ = 6.0; // diameter = 5 blocks (radius ~2.45 cells)
 
   const MATERIALS = ['wood', 'glass', 'stone', 'metal'];
   const PATTERNS = ['canyon', 'car', 'cat', 'rocket', 'tree', 'hourglass'];
 
-  // 10 requested piece shapes
+  // 11 standard pieces (I2 removed; I5 & 3x3 square O3 added)
   const PIECES = {
-    I2:   [[0,0],[1,0]],
     I3:   [[-1,0],[0,0],[1,0]],
     I4:   [[-1,0],[0,0],[1,0],[2,0]],
-    O:    [[0,0],[1,0],[0,1],[1,1]],
+    I5:   [[-2,0],[-1,0],[0,0],[1,0],[2,0]],
+    O2:   [[0,0],[1,0],[0,1],[1,1]],
+    O3:   [[-1,-1],[0,-1],[1,-1],[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]],
     L:    [[-1,0],[0,0],[1,0],[1,-1]],
     J:    [[-1,0],[0,0],[1,0],[-1,-1]],
     S:    [[0,0],[1,0],[-1,1],[0,1]],
     Z:    [[-1,0],[0,0],[0,1],[1,1]],
     T:    [[-1,0],[0,0],[1,0],[0,-1]],
-    PLUS: [[0,0],[-1,0],[1,0],[0,-1],[0,1]]
+    PLUS: [[0,0],[-1,0],[1,0],[0,-1],[0,1]],
+    // Special 2x2 tokens (trigger 5-block diameter circle on landing)
+    BOMB: [[0,0],[1,0],[0,1],[1,1]],
+    NUT:  [[0,0],[1,0],[0,1],[1,1]]
   };
-  const PIECE_KEYS = Object.keys(PIECES);
+  const STANDARD_KEYS = ['I3', 'I4', 'I5', 'O2', 'O3', 'L', 'J', 'S', 'Z', 'T', 'PLUS'];
+
+  // Curated shade variations per generation for each material
+  const MATERIAL_SHADES = {
+    wood: [
+      { fill: '#754726', light: '#A36A3E', dark: '#452611', grain: '#3B1E0B' }, // Gen 0: Classic Oak
+      { fill: '#8C4A2B', light: '#BA6E47', dark: '#542713', grain: '#421B0A' }, // Gen 1: Warm Cherry
+      { fill: '#63412C', light: '#8F6449', dark: '#382214', grain: '#2B180D' }, // Gen 2: Dark Walnut
+      { fill: '#965D2E', light: '#C4854D', dark: '#593314', grain: '#47260B' }, // Gen 3: Honey Teak
+      { fill: '#7A3828', light: '#A85844', dark: '#471C12', grain: '#38130A' }, // Gen 4: Mahogany
+      { fill: '#87633A', light: '#B58C5C', dark: '#4F371C', grain: '#3D2912' }  // Gen 5: Smoked Ash
+    ],
+    glass: [
+      { fill: '#2B5B7D', light: '#7CC3F0', dark: '#15344A', grain: '#B8E6FF' }, // Gen 0: Glacier Blue
+      { fill: '#266963', light: '#73D6CC', dark: '#123D39', grain: '#B5FFF7' }, // Gen 1: Sea Emerald
+      { fill: '#454C82', light: '#99A3EB', dark: '#23284D', grain: '#D6DCFF' }, // Gen 2: Sapphire Iris
+      { fill: '#634373', light: '#C294D9', dark: '#372142', grain: '#F0D4FF' }, // Gen 3: Amethyst
+      { fill: '#2E6B8A', light: '#87D5FA', dark: '#163D52', grain: '#CCF0FF' }, // Gen 4: Cerulean
+      { fill: '#3E6B58', light: '#8FD1B5', dark: '#1F3D30', grain: '#CEF7E5' }  // Gen 5: Seafoam Jade
+    ],
+    stone: [
+      { fill: '#4E5359', light: '#7E858F', dark: '#2D3034', grain: '#222529' }, // Gen 0: Slate
+      { fill: '#695C4E', light: '#998977', dark: '#3D342B', grain: '#2E2720' }, // Gen 1: Sandstone
+      { fill: '#465452', light: '#738784', dark: '#27302F', grain: '#1C2423' }, // Gen 2: Serpentine
+      { fill: '#5C545E', light: '#8B818E', dark: '#353037', grain: '#272329' }, // Gen 3: Porphyry
+      { fill: '#6B5349', light: '#9C7E71', dark: '#3E2E28', grain: '#2E211C' }, // Gen 4: Terracotta Rock
+      { fill: '#4A5563', light: '#79889C', dark: '#293038', grain: '#1E242B' }  // Gen 5: Blue Basalt
+    ],
+    metal: [
+      { fill: '#4A5461', light: '#8A99AD', dark: '#272D36', grain: '#B8C7DB' }, // Gen 0: Brushed Steel
+      { fill: '#695542', light: '#AD9074', dark: '#3B2E22', grain: '#E0C3A4' }, // Gen 1: Aged Bronze
+      { fill: '#45596B', light: '#83A3BF', dark: '#24313D', grain: '#B5D4F0' }, // Gen 2: Titanium Blue
+      { fill: '#6E4C3E', light: '#B58470', dark: '#3D271E', grain: '#E8B7A2' }, // Gen 3: Forged Copper
+      { fill: '#565948', light: '#969C81', dark: '#2E3026', grain: '#C7CCA8' }, // Gen 4: Gunmetal Brass
+      { fill: '#524D63', light: '#928AAB', dark: '#2B2836', grain: '#C4BBE0' }  // Gen 5: Cobalt Alloy
+    ]
+  };
 
   const PALETTES = {
     wood: {
-      appBg: '#1A110B', surface: '#281A11', surfaceElevated: '#382417',
-      frameOuter: '#5A3921', frameInner: '#3A2313', boardVoid: '#120C08',
-      gridLine: 'rgba(212,163,115,0.10)',
-      terrainFill: '#6B4226', terrainLight: '#8C5B38', terrainDark: '#452814',
-      placedFill: '#8B5A33', placedLight: '#AE7749', placedDark: '#5B371C',
-      activeFill: '#D99B52', activeLight: '#F5C989', activeDark: '#9C6629',
-      activeGlow: '#FFD89B', ghostFill: 'rgba(245,201,137,0.16)', ghostStroke: 'rgba(245,201,137,0.55)',
-      accent: '#E09F3E', textPrimary: '#F5E6D3', textSecondary: '#C2A68C',
-      btnBg: '#3C2618', btnPressed: '#5C3B24', btnBorder: '#7D5333'
+      appBg: '#160E09', surface: '#26180F', surfaceElevated: '#382417',
+      frameOuter: '#664023', frameInner: '#3B2311', boardVoid: '#110B07',
+      pitSlatA: '#160E09', pitSlatB: '#120B07',
+      gridLine: 'rgba(224, 172, 118, 0.08)',
+      activeFill: '#E3A14D', activeLight: '#FCE0A6', activeDark: '#99601E',
+      activeGlow: '#FFE6B3', ghostFill: 'rgba(252, 224, 166, 0.14)', ghostStroke: 'rgba(252, 224, 166, 0.62)',
+      accent: '#E8A54B', textPrimary: '#F7EAD9', textSecondary: '#C5A88C',
+      btnBg: '#382315', btnPressed: '#593822', btnBorder: '#825634'
     },
     glass: {
-      appBg: '#0A141E', surface: '#112130', surfaceElevated: '#1A3147',
-      frameOuter: '#46789E', frameInner: '#203B54', boardVoid: '#070F17',
-      gridLine: 'rgba(168,220,255,0.10)',
-      terrainFill: '#2B5373', terrainLight: '#639EC9', terrainDark: '#163147',
-      placedFill: '#3C7199', placedLight: '#83BFE8', placedDark: '#224663',
-      activeFill: '#7DD3FC', activeLight: '#E0F7FF', activeDark: '#3898C7',
-      activeGlow: '#BDF0FF', ghostFill: 'rgba(168,230,255,0.16)', ghostStroke: 'rgba(204,243,255,0.60)',
+      appBg: '#08121C', surface: '#102030', surfaceElevated: '#19324A',
+      frameOuter: '#4D84AD', frameInner: '#1E3A54', boardVoid: '#060D14',
+      pitSlatA: '#09141F', pitSlatB: '#071019',
+      gridLine: 'rgba(168, 224, 255, 0.10)',
+      activeFill: '#7DD3FC', activeLight: '#EBFAFF', activeDark: '#3494C4',
+      activeGlow: '#CCF4FF', ghostFill: 'rgba(168, 230, 255, 0.15)', ghostStroke: 'rgba(204, 244, 255, 0.68)',
       accent: '#67D4F5', textPrimary: '#E8F6FF', textSecondary: '#94B8D4',
-      btnBg: '#172D42', btnPressed: '#264969', btnBorder: '#538BB5'
+      btnBg: '#162C40', btnPressed: '#25496B', btnBorder: '#558FBA'
     },
     stone: {
-      appBg: '#141517', surface: '#202226', surfaceElevated: '#2E3136',
-      frameOuter: '#595E66', frameInner: '#33363B', boardVoid: '#0E0F11',
-      gridLine: 'rgba(181,186,194,0.10)',
-      terrainFill: '#4D5157', terrainLight: '#71767F', terrainDark: '#2F3236',
-      placedFill: '#656A72', placedLight: '#8B919B', placedDark: '#41444A',
-      activeFill: '#B5ABA0', activeLight: '#E0D7CC', activeDark: '#7E756B',
-      activeGlow: '#EAE2D7', ghostFill: 'rgba(224,215,204,0.15)', ghostStroke: 'rgba(224,215,204,0.55)',
-      accent: '#C4B6A6', textPrimary: '#ECEAE6', textSecondary: '#A6A9AF',
-      btnBg: '#2A2D32', btnPressed: '#42464D', btnBorder: '#6D727A'
+      appBg: '#121316', surface: '#1E2024', surfaceElevated: '#2D3036',
+      frameOuter: '#616670', frameInner: '#31343A', boardVoid: '#0C0D0F',
+      pitSlatA: '#111215', pitSlatB: '#0E0F12',
+      gridLine: 'rgba(190, 195, 204, 0.08)',
+      activeFill: '#BDB2A6', activeLight: '#EBE3D8', activeDark: '#80766B',
+      activeGlow: '#F5EDE2', ghostFill: 'rgba(235, 227, 216, 0.14)', ghostStroke: 'rgba(235, 227, 216, 0.60)',
+      accent: '#C9B9A6', textPrimary: '#ECEAE6', textSecondary: '#A6A9AF',
+      btnBg: '#282B30', btnPressed: '#40444C', btnBorder: '#707680'
     },
     metal: {
-      appBg: '#0E1115', surface: '#1A1F26', surfaceElevated: '#262D37',
-      frameOuter: '#6A7685', frameInner: '#323A45', boardVoid: '#080A0D',
-      gridLine: 'rgba(168,186,207,0.10)',
-      terrainFill: '#454E59', terrainLight: '#788596', terrainDark: '#272D35',
-      placedFill: '#5D6875', placedLight: '#94A3B5', placedDark: '#373F49',
-      activeFill: '#AAB7C7', activeLight: '#E8F0F8', activeDark: '#6A7787',
-      activeGlow: '#FFA552', ghostFill: 'rgba(208,224,240,0.15)', ghostStroke: 'rgba(208,224,240,0.55)',
-      accent: '#FF8C42', textPrimary: '#EBF1F7', textSecondary: '#9AA8B8',
-      btnBg: '#222830', btnPressed: '#3A4452', btnBorder: '#738091'
+      appBg: '#0C0F14', surface: '#181E26', surfaceElevated: '#242C38',
+      frameOuter: '#707E8F', frameInner: '#303845', boardVoid: '#07090C',
+      pitSlatA: '#0C0F14', pitSlatB: '#090C10',
+      gridLine: 'rgba(175, 195, 218, 0.09)',
+      activeFill: '#B2C0D1', activeLight: '#F0F7FF', activeDark: '#69778A',
+      activeGlow: '#FFAA5C', ghostFill: 'rgba(216, 232, 248, 0.14)', ghostStroke: 'rgba(216, 232, 248, 0.62)',
+      accent: '#FF9248', textPrimary: '#EBF1F7', textSecondary: '#9AA8B8',
+      btnBg: '#202730', btnPressed: '#384454', btnBorder: '#788799'
     }
   };
 
@@ -85,7 +121,10 @@
       soundOn: 'Włączone', soundOff: 'Wyłączone', langSec: 'Język interfejsu',
       authorSec: 'O autorze', close: 'Zamknij',
       drop: 'SZYBKO', rotate: 'OBRÓT',
+      levelUp: (lvl) => `POZIOM ${lvl}! NOWY ODCIEN`,
       fullClear: 'CZYSTA PLANSZA! +300 PKT',
+      bombTitle: 'BOMBA!',
+      nutTitle: 'ORZESZEK!',
       combo: (n, pts) => `${n} WIERSZE! +${pts} PKT`,
       materials: { wood: ['Drewno','Płonie'], glass: ['Szkło','Pęka'], stone: ['Kamień','Kruszy się'], metal: ['Metal','Topi się'] },
       haptics: ['Wył.', 'Lekka', 'Średnia', 'Mocna'],
@@ -100,7 +139,10 @@
       soundOn: 'On', soundOff: 'Off', langSec: 'Interface Language',
       authorSec: 'About the Author', close: 'Close',
       drop: 'DROP', rotate: 'ROTATE',
+      levelUp: (lvl) => `LEVEL ${lvl}! NEW SHADE`,
       fullClear: 'BOARD CLEARED! +300 PTS',
+      bombTitle: 'BOMB!',
+      nutTitle: 'ACORN!',
       combo: (n, pts) => `${n} LINES! +${pts} PTS`,
       materials: { wood: ['Wood','Burns'], glass: ['Glass','Shatters'], stone: ['Stone','Crumbles'], metal: ['Metal','Melts'] },
       haptics: ['Off', 'Light', 'Medium', 'Strong'],
@@ -109,8 +151,8 @@
   };
 
   // --- Settings & Storage ---
-  const STORAGE_KEY = 'rift_craft_pwa_settings_v1';
-  const HIGHSCORE_KEY = 'rift_craft_pwa_highscore_v1';
+  const STORAGE_KEY = 'rift_craft_pwa_settings_v2';
+  const HIGHSCORE_KEY = 'rift_craft_pwa_highscore_v2';
 
   function loadSettings() {
     try {
@@ -144,7 +186,7 @@
 
   let settings = loadSettings();
 
-  // --- Procedural Web Audio Synthesizer (iOS Safari safe) ---
+  // --- Procedural Web Audio Synthesizer ---
   let audioCtx = null;
   function unlockAudio() {
     if (!audioCtx) {
@@ -215,6 +257,15 @@
       else if (settings.material === 'stone') { playTone(95, 55, 0.10, 'sawtooth', 0.16); playNoise(0.08, 400, 'lowpass', 0.18); }
       else { playTone(520, 480, 0.12, 'triangle', 0.15); playTone(1180, 1140, 0.10, 'sine', 0.10); }
     },
+    bomb() {
+      playNoise(0.45, 240, 'lowpass', 0.36);
+      playTone(130, 32, 0.42, 'sawtooth', 0.28);
+    },
+    nut() {
+      [392.0, 523.25, 659.25].forEach((f, idx) => {
+        setTimeout(() => playTone(f, f * 1.15, 0.12, 'triangle', 0.16), idx * 45);
+      });
+    },
     lineClear(count) {
       const dur = Math.min(0.45, 0.24 + (count - 1) * 0.06);
       if (settings.material === 'wood') {
@@ -231,9 +282,9 @@
         playTone(440, 390, dur * 0.9, 'triangle', 0.16);
       }
     },
-    fullClear() {
+    levelUp() {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-        setTimeout(() => playTone(f, f * 1.02, 0.14, 'triangle', 0.18), idx * 90);
+        setTimeout(() => playTone(f, f * 1.02, 0.14, 'triangle', 0.18), idx * 80);
       });
     },
     gameOver() {
@@ -241,37 +292,38 @@
     }
   };
 
-  // --- Haptics (Vibration API where supported + subtle screen shake fallback on iOS) ---
+  // --- Haptics & Screen Shake ---
   let shakeAmp = 0;
   function triggerHaptic(type) {
     const lvl = settings.hapticLevel;
     if (lvl === 0) return;
     const scale = lvl === 1 ? 0.5 : lvl === 2 ? 0.8 : 1.0;
-    const msMap = { tick: 10, lock: 20, clear: 45, full: 95 };
+    const msMap = { tick: 10, lock: 20, clear: 45, full: 95, bomb: 110 };
     const ms = Math.round((msMap[type] || 15) * scale);
     if (navigator.vibrate) {
       try { navigator.vibrate(ms); } catch (_) {}
     }
-    if (type === 'clear' || type === 'full') {
-      shakeAmp = Math.max(shakeAmp, (type === 'full' ? 7 : 3.5) * scale);
+    if (type === 'clear' || type === 'full' || type === 'bomb') {
+      const amp = type === 'bomb' ? 9 : (type === 'full' ? 7 : 3.5);
+      shakeAmp = Math.max(shakeAmp, amp * scale);
     }
   }
 
-  // --- Pattern Generator (25 cols, playable carved rifts) ---
+  // --- Pattern Generator (20 cols, min opening width >= 4 for I5 & 3x3 O3) ---
   function enforcePlayability(rawSpans) {
     const res = [];
     for (let i = 0; i < rawSpans.length; i++) {
       let [l, r] = rawSpans[i];
-      l = Math.max(1, Math.min(COLS - 4, l));
-      r = Math.max(l + 1, Math.min(COLS - 2, r));
+      l = Math.max(1, Math.min(COLS - 6, l));
+      r = Math.max(l + 3, Math.min(COLS - 2, r));
       if (i > 0) {
         const [pl, pr] = res[i - 1];
         const ovL = Math.max(l, pl);
         const ovR = Math.min(r, pr);
-        if (ovR - ovL + 1 < 2) {
+        if (ovR - ovL + 1 < 3) {
           const mid = Math.floor((pl + pr) / 2);
-          l = Math.max(1, Math.min(l, mid - 1));
-          r = Math.min(COLS - 2, Math.max(r, mid + 1));
+          l = Math.max(1, Math.min(l, mid - 2));
+          r = Math.min(COLS - 2, Math.max(r, mid + 2));
         }
         if (l < pl - 2) l = pl - 2;
         if (r > pr + 2) r = pr + 2;
@@ -281,79 +333,80 @@
     return res;
   }
 
-  function generatePattern(height, excludeKind = null) {
+  function generatePattern(height, genIndex, excludeKind = null) {
     const pool = PATTERNS.filter((k) => k !== excludeKind);
     const kind = pool[Math.floor(Math.random() * pool.length)];
     const spans = [];
-    const center = 12 + Math.floor(Math.random() * 5) - 2;
+    const center = 9 + Math.floor(Math.random() * 3) - 1;
 
     if (kind === 'canyon') {
       let c = center;
-      let drift = Math.random() < 0.5 ? 0.35 : -0.35;
-      const funnel = Math.max(5, Math.round(height * 0.22));
-      let curW = 3;
+      let drift = Math.random() < 0.5 ? 0.3 : -0.3;
+      const funnel = Math.max(4, Math.round(height * 0.22));
+      let curW = 4;
       for (let i = 0; i < height; i++) {
         if (i < funnel) {
-          curW = Math.max(3, Math.round(17 - (i / funnel) * 13));
+          curW = Math.max(4, Math.round(14 - (i / funnel) * 9));
         } else {
-          if (i % 6 === 0) curW = 2 + Math.floor(Math.random() * 3);
-          if (Math.random() < 0.22) drift = Math.random() * 1.1 - 0.55;
+          if (i % 5 === 0) curW = 4 + Math.floor(Math.random() * 2); // 4 or 5 cols wide
+          if (Math.random() < 0.24) drift = Math.random() * 1.0 - 0.5;
           c += drift;
-          if (c < 5) { c = 5; drift = Math.abs(drift); }
-          if (c > 19) { c = 19; drift = -Math.abs(drift); }
+          if (c < 4) { c = 4; drift = Math.abs(drift); }
+          if (c > 15) { c = 15; drift = -Math.abs(drift); }
         }
-        const l = Math.max(1, Math.min(COLS - 3, Math.round(c) - Math.floor(curW / 2)));
+        const l = Math.max(1, Math.min(COLS - 5, Math.round(c) - Math.floor(curW / 2)));
         spans.push([l, Math.min(COLS - 2, l + curW - 1)]);
       }
     } else {
       const phase = Math.random() * 0.6;
       for (let i = 0; i < height; i++) {
         const p = i / Math.max(1, height - 1);
-        let hw = 4;
+        let hw = 3;
         let shift = 0;
         if (kind === 'car') {
-          if (p < 0.14) hw = Math.round(8 - (p / 0.14) * 4);
-          else if (p < 0.26) hw = 3;
-          else if (p < 0.42) hw = 5;
-          else if (p < 0.50) hw = 4;
-          else if (p < 0.74) hw = 6;
-          else if (p < 0.88) hw = 5;
-          else hw = 3;
+          if (p < 0.14) hw = Math.round(6 - (p / 0.14) * 3);
+          else if (p < 0.26) hw = 2;
+          else if (p < 0.42) hw = 4;
+          else if (p < 0.50) hw = 3;
+          else if (p < 0.74) hw = 5;
+          else if (p < 0.88) hw = 4;
+          else hw = 2;
         } else if (kind === 'cat') {
-          if (p < 0.14) hw = Math.round(8 - (p / 0.14) * 3);
-          else if (p < 0.25) hw = 5;
-          else if (p < 0.40) hw = 4;
+          if (p < 0.14) hw = Math.round(6 - (p / 0.14) * 3);
+          else if (p < 0.25) hw = 4;
+          else if (p < 0.40) hw = 3;
           else if (p < 0.48) hw = 2;
-          else if (p < 0.78) hw = 6;
-          else if (p < 0.90) hw = 5;
-          else hw = 3;
+          else if (p < 0.78) hw = 5;
+          else if (p < 0.90) hw = 4;
+          else hw = 2;
           if (p > 0.78) shift = 1;
         } else if (kind === 'rocket') {
-          if (p < 0.15) hw = Math.round(8 - (p / 0.15) * 6);
+          if (p < 0.15) hw = Math.round(6 - (p / 0.15) * 4);
           else if (p < 0.30) hw = Math.round(2 + ((p - 0.15) / 0.15) * 2);
-          else if (p < 0.70) hw = 4;
-          else if (p < 0.88) hw = Math.round(4 + ((p - 0.70) / 0.18) * 4);
-          else hw = 3;
+          else if (p < 0.70) hw = 3;
+          else if (p < 0.88) hw = Math.round(3 + ((p - 0.70) / 0.18) * 3);
+          else hw = 2;
         } else if (kind === 'tree') {
-          if (p < 0.14) hw = Math.round(7 - (p / 0.14) * 5);
-          else if (p < 0.36) hw = Math.round(2 + ((p - 0.14) / 0.22) * 4);
-          else if (p < 0.44) hw = 3;
-          else if (p < 0.68) hw = Math.round(3 + ((p - 0.44) / 0.24) * 5);
+          if (p < 0.14) hw = Math.round(6 - (p / 0.14) * 4);
+          else if (p < 0.36) hw = Math.round(2 + ((p - 0.14) / 0.22) * 3);
+          else if (p < 0.44) hw = 2;
+          else if (p < 0.68) hw = Math.round(2 + ((p - 0.44) / 0.24) * 4);
           else if (p < 0.90) hw = 2;
-          else hw = 3;
-        } else { // hourglass
+          else hw = 2;
+        } else {
           const wave = Math.abs(Math.sin(p * Math.PI + phase));
-          hw = Math.max(2, Math.min(7, Math.round(2 + (1 - wave) * 5.5)));
+          hw = Math.max(2, Math.min(6, Math.round(2 + (1 - wave) * 4)));
         }
         spans.push([center - hw + shift, center + hw + shift]);
       }
     }
 
     const smoothed = enforcePlayability(spans);
+    const cellVal = genIndex + 1;
     const rows = smoothed.map(([l, r]) => {
       const arr = new Uint8Array(COLS);
       for (let c = 0; c < COLS; c++) {
-        arr[c] = (c >= l && c <= r) ? CELL_EMPTY : CELL_TERRAIN;
+        arr[c] = (c >= l && c <= r) ? CELL_EMPTY : cellVal;
       }
       return arr;
     });
@@ -363,7 +416,7 @@
   // --- Piece Helpers ---
   function getRotatedCells(type, rotation) {
     const base = PIECES[type];
-    if (type === 'O' || type === 'PLUS') return base;
+    if (type === 'O2' || type === 'O3' || type === 'PLUS' || type === 'BOMB' || type === 'NUT') return base;
     const steps = ((rotation % 4) + 4) % 4;
     return base.map(([x, y]) => {
       let rx = x, ry = y;
@@ -390,6 +443,10 @@
   let score = 0;
   let highScore = loadHighScore();
   let level = 1;
+  let targetGen = 0;          // generation currently being cleared to advance level
+  let initialTargetCount = 1; // for HUD progress bar
+  let cycleCount = 0;         // counts pieces 0..29
+  let specialSlotInCycle = 15;
   let elapsedSec = 0;
   let isPaused = false;
   let isGameOver = false;
@@ -397,17 +454,46 @@
   let fastDropActive = false;
   let particles = [];
   let flashRows = [];
+  let shockwaves = [];
+  let floatingTexts = [];
   let bonusTimer = 0;
 
-  function drawFromBag() {
+  function pickNextSpecialSlot() {
+    specialSlotInCycle = Math.floor(Math.random() * SPECIAL_CYCLE);
+  }
+
+  function drawNextPiece() {
+    const slot = cycleCount % SPECIAL_CYCLE;
+    if (slot === 0) pickNextSpecialSlot();
+    cycleCount++;
+    if (slot === specialSlotInCycle) {
+      return Math.random() < 0.5 ? 'BOMB' : 'NUT';
+    }
     if (pieceBag.length === 0) {
-      pieceBag = [...PIECE_KEYS, 'I2', 'I3'];
+      pieceBag = [...STANDARD_KEYS];
       for (let i = pieceBag.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [pieceBag[i], pieceBag[j]] = [pieceBag[j], pieceBag[i]];
       }
     }
     return pieceBag.shift();
+  }
+
+  function countCellsOfGen(gen) {
+    const targetVal = gen + 1;
+    let count = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const row = board[r];
+      for (let c = 0; c < COLS; c++) {
+        if (row[c] === targetVal) count++;
+      }
+    }
+    for (const rArr of pendingRiseRows) {
+      for (let c = 0; c < COLS; c++) {
+        if (rArr[c] === targetVal) count++;
+      }
+    }
+    return count;
   }
 
   function collides(testBoard, piece) {
@@ -424,14 +510,30 @@
     return ty;
   }
 
+  function spawnFloatingText(gridX, gridY, text, color) {
+    floatingTexts.push({
+      x: gridX,
+      y: gridY,
+      vy: -2.6,
+      life: 1.15,
+      maxLife: 1.15,
+      text,
+      color
+    });
+  }
+
   function startNewGame() {
     pieceBag = [];
     pendingRiseRows = [];
     particles = [];
     flashRows = [];
+    shockwaves = [];
+    floatingTexts = [];
     fastDropActive = false;
     score = 0;
     level = 1;
+    targetGen = 0;
+    cycleCount = 0;
     elapsedSec = 0;
     isPaused = false;
     isGameOver = false;
@@ -439,16 +541,17 @@
     hideOverlayModal();
 
     board = Array.from({ length: ROWS }, () => new Uint8Array(COLS));
-    const gen = generatePattern(INITIAL_PATTERN_HEIGHT);
+    const gen = generatePattern(INITIAL_PATTERN_HEIGHT, 0);
     currentPattern = gen.kind;
     const startRow = ROWS - gen.rows.length;
     for (let i = 0; i < gen.rows.length; i++) {
       board[startRow + i] = new Uint8Array(gen.rows[i]);
     }
+    initialTargetCount = Math.max(1, countCellsOfGen(0));
 
-    const first = drawFromBag();
-    nextPieceType = drawFromBag();
-    activePiece = { type: first, x: Math.floor(COLS / 2), y: 1, rotation: 0 };
+    const first = drawNextPiece();
+    nextPieceType = drawNextPiece();
+    activePiece = { type: first, x: Math.floor(COLS / 2) - 1, y: 1, rotation: 0, gen: 1 };
     ghostY = computeGhostY(board, activePiece);
     updateHud();
     drawNextPreview();
@@ -520,14 +623,67 @@
 
   function lockActivePiece() {
     if (!activePiece) return;
-    for (const [cx, cy] of pieceCells(activePiece)) {
-      if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
-        board[cy][cx] = CELL_PLACED;
-      }
-    }
-    Sound.lock();
-    triggerHaptic('lock');
+    const t = I18N[settings.language];
+    const pal = PALETTES[settings.material];
 
+    if (activePiece.type === 'BOMB') {
+      // Detonate circle of diameter 5 blocks around center (x + 0.5, y + 0.5)
+      const cx = activePiece.x + 0.5;
+      const cy = activePiece.y + 0.5;
+      let destroyed = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const dx = c - cx;
+          const dy = r - cy;
+          if (dx * dx + dy * dy <= CIRCLE_RADIUS_SQ && board[r][c] !== CELL_EMPTY) {
+            board[r][c] = CELL_EMPTY;
+            destroyed++;
+            spawnCellBurst(c, r, settings.material, 3);
+          }
+        }
+      }
+      const pts = destroyed * 2;
+      score += pts;
+      shockwaves.push({ x: cx + 0.5, y: cy + 0.5, radius: 0.4, maxRadius: 3.1, life: 0.42, maxLife: 0.42, color: '#FF6B35' });
+      Sound.bomb();
+      triggerHaptic('bomb');
+      spawnFloatingText(cx + 0.5, cy, `${t.bombTitle} +${pts}`, '#FF9F1C');
+    } else if (activePiece.type === 'NUT') {
+      // Fill empty cells in a circle of diameter 5 blocks with current shade
+      const cx = activePiece.x + 0.5;
+      const cy = activePiece.y + 0.5;
+      const fillVal = activePiece.gen + 1;
+      let filled = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const dx = c - cx;
+          const dy = r - cy;
+          if (dx * dx + dy * dy <= CIRCLE_RADIUS_SQ && board[r][c] === CELL_EMPTY) {
+            board[r][c] = fillVal;
+            filled++;
+            spawnCellBurst(c, r, 'wood', 2);
+          }
+        }
+      }
+      const pts = filled * 2;
+      score += pts;
+      shockwaves.push({ x: cx + 0.5, y: cy + 0.5, radius: 0.4, maxRadius: 3.1, life: 0.42, maxLife: 0.42, color: '#FFD166' });
+      Sound.nut();
+      triggerHaptic('clear');
+      spawnFloatingText(cx + 0.5, cy, `${t.nutTitle} +${pts}`, '#FFE066');
+    } else {
+      // Place normal piece cells with current generation shade
+      const cellVal = activePiece.gen + 1;
+      for (const [cx, cy] of pieceCells(activePiece)) {
+        if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
+          board[cy][cx] = cellVal;
+        }
+      }
+      Sound.lock();
+      triggerHaptic('lock');
+    }
+
+    // Check completed rows
     const fullRows = [];
     for (let r = 0; r < ROWS; r++) {
       let full = true;
@@ -554,20 +710,31 @@
 
       Sound.lineClear(n);
       triggerHaptic('clear');
-      if (n >= 2) showBonus(I18N[settings.language].combo(n, gained));
+      const midRow = fullRows[Math.floor(fullRows.length / 2)];
+      spawnFloatingText(COLS / 2, midRow, `+${gained}`, pal.accent);
+      if (n >= 2) showBonus(t.combo(n, gained));
     }
 
-    // Check full board clear
-    const isEmpty = board.every((row) => row.every((cell) => cell === CELL_EMPTY));
-    if (isEmpty && pendingRiseRows.length === 0) {
+    // Check if entire board is empty
+    const isBoardEmpty = board.every((row) => row.every((cell) => cell === CELL_EMPTY));
+    if (isBoardEmpty && pendingRiseRows.length === 0) {
       score += 300;
+      showBonus(t.fullClear);
+      spawnFloatingText(COLS / 2, ROWS / 2, '+300', '#FFE066');
+    }
+
+    // Check Level Progression: have all blocks of targetGen disappeared?
+    const remainingTarget = countCellsOfGen(targetGen);
+    if (remainingTarget === 0) {
       level += 1;
-      const gen = generatePattern(RISING_PATTERN_HEIGHT, currentPattern);
+      targetGen = level - 1;
+      const gen = generatePattern(RISING_PATTERN_HEIGHT, targetGen, currentPattern);
       currentPattern = gen.kind;
       pendingRiseRows = gen.rows;
-      Sound.fullClear();
+      initialTargetCount = Math.max(1, countCellsOfGen(targetGen));
+      Sound.levelUp();
       triggerHaptic('full');
-      showBonus(I18N[settings.language].fullClear);
+      showBonus(t.levelUp(level));
     }
 
     if (score > highScore) {
@@ -575,9 +742,15 @@
       saveHighScore(highScore);
     }
 
-    // Spawn next piece
-    const spawned = { type: nextPieceType, x: Math.floor(COLS / 2), y: 1, rotation: 0 };
-    nextPieceType = drawFromBag();
+    // Spawn next piece with new generation shade (level)
+    const spawned = {
+      type: nextPieceType,
+      x: Math.floor(COLS / 2) - 1,
+      y: 1,
+      rotation: 0,
+      gen: level // falling pieces belong to the upcoming shade!
+    };
+    nextPieceType = drawNextPiece();
     drawNextPreview();
 
     if (collides(board, spawned)) {
@@ -592,59 +765,62 @@
     updateHud();
   }
 
-  // --- Particles ---
-  function spawnRowParticles(row, material) {
-    if (particles.length > 360) return;
-    const step = particles.length > 200 ? 2 : 1;
-    const perCell = material === 'metal' ? 2 : 3;
-    for (let col = 0; col < COLS; col += step) {
-      for (let i = 0; i < perCell; i++) {
-        const x = col + 0.2 + Math.random() * 0.6;
-        const y = row + 0.2 + Math.random() * 0.6;
-        if (material === 'wood') {
-          const isSpark = i === 2;
-          particles.push({
-            x, y,
-            vx: (Math.random() - 0.5) * (isSpark ? 6 : 3),
-            vy: -(2.5 + Math.random() * (isSpark ? 9 : 5)),
-            size: isSpark ? 0.28 : 0.55 + Math.random() * 0.4,
-            life: 0.45 + Math.random() * 0.45, maxLife: 0.9,
-            rot: 0, vRot: 0, material, variant: isSpark ? 1 : 0
-          });
-        } else if (material === 'glass') {
-          const ang = Math.random() * Math.PI * 2;
-          const spd = 2.5 + Math.random() * 7.5;
-          particles.push({
-            x, y,
-            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 2.5,
-            size: 0.35 + Math.random() * 0.45,
-            life: 0.55 + Math.random() * 0.45, maxLife: 1.0,
-            rot: Math.random() * Math.PI * 2, vRot: (Math.random() - 0.5) * 9,
-            material, variant: i % 2
-          });
-        } else if (material === 'stone') {
-          const isDust = i === 0;
-          particles.push({
-            x, y,
-            vx: (Math.random() - 0.5) * (isDust ? 4.5 : 6.5),
-            vy: isDust ? -1.2 - Math.random() * 2 : -2.5 + Math.random() * 3,
-            size: isDust ? 0.7 + Math.random() * 0.5 : 0.35 + Math.random() * 0.35,
-            life: 0.5 + Math.random() * 0.5, maxLife: 1.0,
-            rot: Math.random() * Math.PI * 2, vRot: (Math.random() - 0.5) * 5,
-            material, variant: isDust ? 1 : 0
-          });
-        } else {
-          const isSpark = i === 1;
-          particles.push({
-            x, y,
-            vx: (Math.random() - 0.5) * (isSpark ? 8 : 2),
-            vy: isSpark ? -3 - Math.random() * 4 : 1.5 + Math.random() * 4,
-            size: isSpark ? 0.24 : 0.42 + Math.random() * 0.35,
-            life: 0.55 + Math.random() * 0.5, maxLife: 1.05,
-            rot: 0, vRot: 0, material, variant: isSpark ? 1 : 0
-          });
-        }
+  // --- Particles & Effects ---
+  function spawnCellBurst(col, row, material, count) {
+    if (particles.length > 380) return;
+    for (let i = 0; i < count; i++) {
+      const x = col + 0.2 + Math.random() * 0.6;
+      const y = row + 0.2 + Math.random() * 0.6;
+      if (material === 'wood') {
+        const isSpark = i === count - 1;
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * (isSpark ? 6 : 3),
+          vy: -(2.5 + Math.random() * (isSpark ? 8 : 4.5)),
+          size: isSpark ? 0.25 : 0.48 + Math.random() * 0.35,
+          life: 0.42 + Math.random() * 0.4, maxLife: 0.85,
+          rot: 0, vRot: 0, material, variant: isSpark ? 1 : 0
+        });
+      } else if (material === 'glass') {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 2.5 + Math.random() * 7;
+        particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 2.2,
+          size: 0.32 + Math.random() * 0.4,
+          life: 0.5 + Math.random() * 0.4, maxLife: 0.95,
+          rot: Math.random() * Math.PI * 2, vRot: (Math.random() - 0.5) * 9,
+          material, variant: i % 2
+        });
+      } else if (material === 'stone') {
+        const isDust = i === 0;
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * (isDust ? 4 : 6),
+          vy: isDust ? -1 - Math.random() * 2 : -2.2 + Math.random() * 2.8,
+          size: isDust ? 0.65 + Math.random() * 0.45 : 0.32 + Math.random() * 0.32,
+          life: 0.48 + Math.random() * 0.45, maxLife: 0.95,
+          rot: Math.random() * Math.PI * 2, vRot: (Math.random() - 0.5) * 5,
+          material, variant: isDust ? 1 : 0
+        });
+      } else {
+        const isSpark = i === 1;
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * (isSpark ? 7.5 : 2),
+          vy: isSpark ? -2.8 - Math.random() * 3.8 : 1.4 + Math.random() * 3.6,
+          size: isSpark ? 0.22 : 0.38 + Math.random() * 0.32,
+          life: 0.5 + Math.random() * 0.45, maxLife: 1.0,
+          rot: 0, vRot: 0, material, variant: isSpark ? 1 : 0
+        });
       }
+    }
+  }
+
+  function spawnRowParticles(row, material) {
+    const perCell = material === 'metal' ? 2 : 3;
+    for (let col = 0; col < COLS; col++) {
+      spawnCellBurst(col, row, material, perCell);
     }
   }
 
@@ -655,6 +831,21 @@
     for (let i = flashRows.length - 1; i >= 0; i--) {
       flashRows[i].progress += dt * 3.4;
       if (flashRows[i].progress >= 1) flashRows.splice(i, 1);
+    }
+
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const s = shockwaves[i];
+      s.life -= dt;
+      if (s.life <= 0) { shockwaves.splice(i, 1); continue; }
+      const p = 1 - s.life / s.maxLife;
+      s.radius = 0.4 + (s.maxRadius - 0.4) * (1 - Math.pow(1 - p, 2));
+    }
+
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+      const ft = floatingTexts[i];
+      ft.life -= dt;
+      if (ft.life <= 0) { floatingTexts.splice(i, 1); continue; }
+      ft.y += ft.vy * dt;
     }
 
     for (let i = particles.length - 1; i >= 0; i--) {
@@ -674,12 +865,166 @@
     }
   }
 
+  // --- Offscreen Procedural Sprite Cache for Rich Textures ---
+  const spriteCache = new Map();
+
+  function getTileSprite(material, gen, isActive, pxSize) {
+    const sz = Math.max(8, Math.round(pxSize));
+    const shadeIdx = gen % MATERIAL_SHADES[material].length;
+    const key = `${material}_${shadeIdx}_${isActive ? 1 : 0}_${sz}`;
+    if (spriteCache.has(key)) return spriteCache.get(key);
+
+    const off = document.createElement('canvas');
+    off.width = sz;
+    off.height = sz;
+    const c = off.getContext('2d');
+
+    const pal = PALETTES[material];
+    const shade = MATERIAL_SHADES[material][shadeIdx];
+    const fill = isActive ? pal.activeFill : shade.fill;
+    const light = isActive ? pal.activeLight : shade.light;
+    const dark = isActive ? pal.activeDark : shade.dark;
+    const grain = shade.grain;
+
+    const bevel = Math.max(2, sz * 0.17);
+    const r = Math.max(1.5, sz * 0.12);
+
+    // Rounded block body
+    c.beginPath();
+    c.roundRect(0.5, 0.5, sz - 1, sz - 1, r);
+    c.fillStyle = fill;
+    c.fill();
+
+    // Rich inner gradient
+    const innerGrad = c.createLinearGradient(0, 0, sz, sz);
+    innerGrad.addColorStop(0, 'rgba(255,255,255,0.16)');
+    innerGrad.addColorStop(0.55, 'rgba(255,255,255,0)');
+    innerGrad.addColorStop(1, 'rgba(0,0,0,0.28)');
+    c.fillStyle = innerGrad;
+    c.fill();
+
+    // Clip interior for procedural texture
+    c.save();
+    c.clip();
+
+    if (material === 'wood') {
+      // Multi-line organic wood grain + subtle knot ring
+      c.strokeStyle = grain;
+      c.globalAlpha = 0.34;
+      c.lineWidth = Math.max(1, sz * 0.06);
+      for (let g = 0.22; g <= 0.82; g += 0.22) {
+        c.beginPath();
+        c.moveTo(0, sz * g);
+        c.bezierCurveTo(sz * 0.35, sz * (g - 0.08), sz * 0.65, sz * (g + 0.08), sz, sz * g);
+        c.stroke();
+      }
+      // Subtle wood knot
+      c.beginPath();
+      c.ellipse(sz * 0.66, sz * 0.45, sz * 0.14, sz * 0.07, 0.2, 0, Math.PI * 2);
+      c.stroke();
+    } else if (material === 'glass') {
+      // Frosted inner core + crisp diagonal specular highlights
+      c.strokeStyle = grain;
+      c.globalAlpha = 0.42;
+      c.lineWidth = Math.max(1, sz * 0.07);
+      c.strokeRect(bevel, bevel, sz - bevel * 2, sz - bevel * 2);
+
+      c.fillStyle = '#FFFFFF';
+      c.globalAlpha = isActive ? 0.38 : 0.24;
+      c.beginPath();
+      c.moveTo(sz * 0.14, sz * 0.86);
+      c.lineTo(sz * 0.86, sz * 0.14);
+      c.lineTo(sz * 0.94, sz * 0.26);
+      c.lineTo(sz * 0.26, sz * 0.94);
+      c.closePath();
+      c.fill();
+    } else if (material === 'stone') {
+      // Chiseled stone speckles & micro-fissures
+      c.fillStyle = grain;
+      c.globalAlpha = 0.42;
+      const pts = [[0.26,0.30,0.06],[0.70,0.28,0.05],[0.45,0.62,0.07],[0.74,0.72,0.05],[0.28,0.74,0.04]];
+      for (const [px, py, pr] of pts) {
+        c.beginPath();
+        c.arc(sz * px, sz * py, sz * pr, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.strokeStyle = light;
+      c.globalAlpha = 0.25;
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(sz * 0.2, sz * 0.42);
+      c.lineTo(sz * 0.42, sz * 0.48);
+      c.lineTo(sz * 0.55, sz * 0.40);
+      c.stroke();
+    } else if (material === 'metal') {
+      // Anisotropic brushed metal lines + 4 corner micro-rivets
+      c.strokeStyle = grain;
+      c.globalAlpha = 0.22;
+      c.lineWidth = 1;
+      for (let y = 3; y < sz - 2; y += 3) {
+        c.beginPath();
+        c.moveTo(2, y);
+        c.lineTo(sz - 2, y);
+        c.stroke();
+      }
+      c.fillStyle = dark;
+      c.globalAlpha = 0.65;
+      const inset = Math.max(3, sz * 0.22);
+      const rr = Math.max(1, sz * 0.055);
+      for (const [rx, ry] of [[inset, inset], [sz - inset, inset], [inset, sz - inset], [sz - inset, sz - inset]]) {
+        c.beginPath();
+        c.arc(rx, ry, rr, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // 3D Chamfered Bevel Rim
+    c.globalAlpha = 0.72;
+    c.fillStyle = light;
+    c.beginPath();
+    c.moveTo(0, 0); c.lineTo(sz, 0); c.lineTo(sz - bevel, bevel); c.lineTo(bevel, bevel);
+    c.closePath();
+    c.fill();
+
+    c.globalAlpha = 0.45;
+    c.beginPath();
+    c.moveTo(0, 0); c.lineTo(bevel, bevel); c.lineTo(bevel, sz - bevel); c.lineTo(0, sz);
+    c.closePath();
+    c.fill();
+
+    c.globalAlpha = 0.80;
+    c.fillStyle = dark;
+    c.beginPath();
+    c.moveTo(0, sz); c.lineTo(bevel, sz - bevel); c.lineTo(sz - bevel, sz - bevel); c.lineTo(sz, sz);
+    c.closePath();
+    c.fill();
+
+    c.globalAlpha = 0.58;
+    c.beginPath();
+    c.moveTo(sz, 0); c.lineTo(sz, sz); c.lineTo(sz - bevel, sz - bevel); c.lineTo(sz - bevel, bevel);
+    c.closePath();
+    c.fill();
+
+    c.restore();
+
+    // Crisp outer border
+    c.strokeStyle = isActive ? pal.activeGlow : dark;
+    c.lineWidth = isActive ? 1.5 : 1.0;
+    c.beginPath();
+    c.roundRect(0.5, 0.5, sz - 1, sz - 1, r);
+    c.stroke();
+
+    if (spriteCache.size > 160) spriteCache.clear();
+    spriteCache.set(key, off);
+    return off;
+  }
+
   // --- Rendering ---
   const boardCanvas = document.getElementById('boardCanvas');
   const ctx = boardCanvas.getContext('2d');
   const nextCanvas = document.getElementById('nextCanvas');
   const nextCtx = nextCanvas.getContext('2d');
-  let cellSize = 12;
+  let cellSize = 16;
   let originX = 0;
   let originY = 0;
 
@@ -701,87 +1046,97 @@
     boardCanvas.height = Math.floor(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const frame = Math.max(4, cssW * 0.022);
+    const frame = Math.max(5, cssW * 0.025);
     cellSize = Math.min((cssW - frame * 2) / COLS, (cssH - frame * 2) / ROWS);
     originX = (cssW - cellSize * COLS) / 2;
     originY = (cssH - cellSize * ROWS) / 2;
+    spriteCache.clear();
   }
 
-  function drawCell(col, row, cellType, isActive, pal) {
-    const fill = isActive ? pal.activeFill : (cellType === CELL_PLACED ? pal.placedFill : pal.terrainFill);
-    const light = isActive ? pal.activeLight : (cellType === CELL_PLACED ? pal.placedLight : pal.terrainLight);
-    const dark = isActive ? pal.activeDark : (cellType === CELL_PLACED ? pal.placedDark : pal.terrainDark);
+  function drawSpecialToken(targetCtx, type, left, top, width, height, nowMs) {
+    const cx = left + width / 2;
+    const cy = top + height / 2;
+    const rad = Math.min(width, height) * 0.44;
+    const pulse = 1 + Math.sin(nowMs * 0.008) * 0.06;
 
-    const pad = 0.5;
-    const x = originX + col * cellSize + pad;
-    const y = originY + row * cellSize + pad;
-    const sz = Math.max(1, cellSize - pad * 2);
-    const bevel = Math.max(1.2, sz * 0.16);
-    const hash = ((col * 37 + row * 73) & 255) / 255;
+    targetCtx.save();
+    if (type === 'BOMB') {
+      // Glowing danger aura
+      const aura = targetCtx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 1.35 * pulse);
+      aura.addColorStop(0, 'rgba(255, 110, 40, 0.75)');
+      aura.addColorStop(1, 'rgba(255, 60, 0, 0)');
+      targetCtx.fillStyle = aura;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, rad * 1.35 * pulse, 0, Math.PI * 2);
+      targetCtx.fill();
 
-    ctx.fillStyle = fill;
-    ctx.fillRect(x, y, sz, sz);
+      // Iron bomb sphere
+      const sphere = targetCtx.createRadialGradient(cx - rad * 0.3, cy - rad * 0.3, rad * 0.1, cx, cy, rad);
+      sphere.addColorStop(0, '#5C6470');
+      sphere.addColorStop(0.55, '#23272E');
+      sphere.addColorStop(1, '#0D0F12');
+      targetCtx.fillStyle = sphere;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, rad * 0.88, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.strokeStyle = '#FF7B3A';
+      targetCtx.lineWidth = 1.6;
+      targetCtx.stroke();
 
-    // 3D bevels
-    ctx.fillStyle = light;
-    ctx.globalAlpha = 0.72;
-    ctx.fillRect(x, y, sz, bevel);
-    ctx.globalAlpha = 0.48;
-    ctx.fillRect(x, y, bevel, sz);
-    ctx.fillStyle = dark;
-    ctx.globalAlpha = 0.85;
-    ctx.fillRect(x, y + sz - bevel, sz, bevel);
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(x + sz - bevel, y, bevel, sz);
-    ctx.globalAlpha = 1;
+      // Fuse & animated spark
+      targetCtx.strokeStyle = '#D9B382';
+      targetCtx.lineWidth = 2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(cx + rad * 0.45, cy - rad * 0.55);
+      targetCtx.quadraticCurveTo(cx + rad * 0.78, cy - rad * 0.95, cx + rad * 0.92, cy - rad * 0.72);
+      targetCtx.stroke();
 
-    // Procedural material texture
-    const mat = settings.material;
-    if (mat === 'wood') {
-      ctx.strokeStyle = dark;
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      const gy = y + sz * (0.3 + hash * 0.18);
-      ctx.moveTo(x + bevel, gy);
-      ctx.lineTo(x + sz - bevel, gy + (hash - 0.5) * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    } else if (mat === 'glass') {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.globalAlpha = isActive ? 0.38 : 0.2;
-      ctx.beginPath();
-      ctx.moveTo(x + sz * 0.15, y + sz * 0.85);
-      ctx.lineTo(x + sz * 0.85, y + sz * 0.15);
-      ctx.lineTo(x + sz * 0.92, y + sz * 0.30);
-      ctx.lineTo(x + sz * 0.30, y + sz * 0.92);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    } else if (mat === 'stone') {
-      ctx.fillStyle = dark;
-      ctx.globalAlpha = 0.55;
-      ctx.beginPath();
-      ctx.arc(x + sz * (0.25 + hash * 0.5), y + sz * (0.3 + ((hash * 7) % 0.45)), sz * 0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    } else if (mat === 'metal') {
-      const grad = ctx.createLinearGradient(x, y, x + sz, y + sz);
-      grad.addColorStop(0, 'rgba(255,255,255,0.28)');
-      grad.addColorStop(0.5, 'rgba(255,255,255,0)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.3)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(x, y, sz, sz);
+      targetCtx.fillStyle = (Math.floor(nowMs / 80) % 2 === 0) ? '#FFF3B0' : '#FF5400';
+      targetCtx.beginPath();
+      targetCtx.arc(cx + rad * 0.92, cy - rad * 0.72, rad * 0.22 * pulse, 0, Math.PI * 2);
+      targetCtx.fill();
+    } else {
+      // NUT (Acorn / Hazelnut)
+      const aura = targetCtx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 1.35 * pulse);
+      aura.addColorStop(0, 'rgba(255, 214, 102, 0.65)');
+      aura.addColorStop(1, 'rgba(255, 180, 40, 0)');
+      targetCtx.fillStyle = aura;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, rad * 1.35 * pulse, 0, Math.PI * 2);
+      targetCtx.fill();
+
+      // Acorn body
+      const bodyGrad = targetCtx.createRadialGradient(cx - rad * 0.25, cy, rad * 0.1, cx, cy + rad * 0.1, rad * 0.85);
+      bodyGrad.addColorStop(0, '#F5C278');
+      bodyGrad.addColorStop(0.6, '#C47D35');
+      bodyGrad.addColorStop(1, '#784414');
+      targetCtx.fillStyle = bodyGrad;
+      targetCtx.beginPath();
+      targetCtx.ellipse(cx, cy + rad * 0.14, rad * 0.68, rad * 0.76, 0, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.strokeStyle = '#FFE4A3';
+      targetCtx.lineWidth = 1.4;
+      targetCtx.stroke();
+
+      // Acorn cap
+      targetCtx.fillStyle = '#593111';
+      targetCtx.beginPath();
+      targetCtx.ellipse(cx, cy - rad * 0.36, rad * 0.78, rad * 0.34, 0, Math.PI, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.fillRect(cx - rad * 0.78, cy - rad * 0.38, rad * 1.56, rad * 0.18);
+
+      // Stem
+      targetCtx.strokeStyle = '#593111';
+      targetCtx.lineWidth = 2.2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(cx, cy - rad * 0.68);
+      targetCtx.lineTo(cx + rad * 0.18, cy - rad * 0.92);
+      targetCtx.stroke();
     }
-
-    if (isActive) {
-      ctx.strokeStyle = pal.activeGlow;
-      ctx.lineWidth = 1.4;
-      ctx.strokeRect(x + 0.5, y + 0.5, sz - 1, sz - 1);
-    }
+    targetCtx.restore();
   }
 
-  function render() {
+  function render(nowMs) {
     const pal = PALETTES[settings.material];
     const cssW = boardCanvas.clientWidth;
     const cssH = boardCanvas.clientHeight;
@@ -792,21 +1147,26 @@
       ctx.translate((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp);
     }
 
-    // Outer frame
-    const frameGrad = ctx.createLinearGradient(0, 0, 0, cssH);
+    // 1. Outer material frame with metallic/wood sheen
+    const frameGrad = ctx.createLinearGradient(0, 0, cssW, cssH);
     frameGrad.addColorStop(0, pal.frameOuter);
     frameGrad.addColorStop(0.5, pal.frameInner);
     frameGrad.addColorStop(1, pal.frameOuter);
     ctx.fillStyle = frameGrad;
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Recessed board void
+    // 2. Recessed board pit with subtle vertical plank/panel depth
     const gridW = cellSize * COLS;
     const gridH = cellSize * ROWS;
     ctx.fillStyle = pal.boardVoid;
     ctx.fillRect(originX, originY, gridW, gridH);
 
-    // Subtle column guides
+    for (let c = 0; c < COLS; c++) {
+      ctx.fillStyle = (c % 2 === 0) ? pal.pitSlatA : pal.pitSlatB;
+      ctx.fillRect(originX + c * cellSize, originY, cellSize, gridH);
+    }
+
+    // Subtle grid lines
     ctx.strokeStyle = pal.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -815,18 +1175,56 @@
       ctx.moveTo(x, originY);
       ctx.lineTo(x, originY + gridH);
     }
+    for (let r = 5; r < ROWS; r += 5) {
+      const y = originY + r * cellSize;
+      ctx.moveTo(originX, y);
+      ctx.lineTo(originX + gridW, y);
+    }
     ctx.stroke();
 
-    // Board cells
+    // Inner recessed shadow along top & left of the canyon pit
+    const topShadow = ctx.createLinearGradient(0, originY, 0, originY + cellSize * 1.4);
+    topShadow.addColorStop(0, 'rgba(0,0,0,0.55)');
+    topShadow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topShadow;
+    ctx.fillRect(originX, originY, gridW, cellSize * 1.4);
+
+    // 3. Static board cells using cached high-DPI procedural sprites
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const spritePx = cellSize * dpr;
     for (let r = 0; r < ROWS; r++) {
       const row = board[r];
       for (let c = 0; c < COLS; c++) {
-        if (row[c] !== CELL_EMPTY) drawCell(c, r, row[c], false, pal);
+        const val = row[c];
+        if (val !== CELL_EMPTY) {
+          const gen = val - 1;
+          const sprite = getTileSprite(settings.material, gen, false, spritePx);
+          ctx.drawImage(sprite, originX + c * cellSize, originY + r * cellSize, cellSize, cellSize);
+        }
       }
     }
 
-    // Ghost & Active piece
+    // 4. Active piece drop guide beam, Ghost piece & 5-block special radius preview
     if (activePiece && !isGameOver) {
+      const cells = pieceCells(activePiece);
+      const minCol = Math.min(...cells.map((pt) => pt[0]));
+      const maxCol = Math.max(...cells.map((pt) => pt[0]));
+      const minRow = Math.min(...cells.map((pt) => pt[1]));
+
+      // Faint vertical alignment beam from piece down to ghost
+      const beamTop = originY + Math.max(0, minRow) * cellSize;
+      const beamBottom = originY + (ghostY + 1) * cellSize;
+      if (beamBottom > beamTop) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+        ctx.fillRect(
+          originX + minCol * cellSize,
+          beamTop,
+          (maxCol - minCol + 1) * cellSize,
+          beamBottom - beamTop
+        );
+      }
+
+      // Ghost Piece
       const ghost = { ...activePiece, y: ghostY };
       for (const [cx, cy] of pieceCells(ghost)) {
         if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
@@ -839,22 +1237,54 @@
           ctx.strokeRect(x, y, cellSize - 2, cellSize - 2);
         }
       }
-      for (const [cx, cy] of pieceCells(activePiece)) {
-        if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
-          drawCell(cx, cy, CELL_PLACED, true, pal);
+
+      // 5-block diameter circle preview around Ghost for BOMB and NUT
+      if (activePiece.type === 'BOMB' || activePiece.type === 'NUT') {
+        const gcx = originX + (activePiece.x + 1) * cellSize;
+        const gcy = originY + (ghostY + 1) * cellSize;
+        const previewR = 2.5 * cellSize;
+        ctx.save();
+        ctx.strokeStyle = activePiece.type === 'BOMB'
+          ? 'rgba(255, 110, 50, 0.72)'
+          : 'rgba(255, 224, 102, 0.75)';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(gcx, gcy, previewR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 5. Active falling piece
+      if (activePiece.type === 'BOMB' || activePiece.type === 'NUT') {
+        drawSpecialToken(
+          ctx,
+          activePiece.type,
+          originX + activePiece.x * cellSize,
+          originY + activePiece.y * cellSize,
+          cellSize * 2,
+          cellSize * 2,
+          nowMs
+        );
+      } else {
+        const activeSprite = getTileSprite(settings.material, activePiece.gen, true, spritePx);
+        for (const [cx, cy] of cells) {
+          if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
+            ctx.drawImage(activeSprite, originX + cx * cellSize, originY + cy * cellSize, cellSize, cellSize);
+          }
         }
       }
     }
 
-    // Row explosion flashes
+    // 6. Row explosion flashes
     for (const f of flashRows) {
       const a = Math.max(0, 1 - f.progress);
       const y = originY + f.row * cellSize;
       if (f.material === 'wood') {
-        ctx.fillStyle = `rgba(255, 130, 30, ${a * 0.9})`;
+        ctx.fillStyle = `rgba(255, 145, 35, ${a * 0.92})`;
         ctx.fillRect(originX, y - cellSize * 0.15, gridW, cellSize * 1.3);
       } else if (f.material === 'glass') {
-        ctx.fillStyle = `rgba(224, 249, 255, ${a * 0.75})`;
+        ctx.fillStyle = `rgba(224, 249, 255, ${a * 0.78})`;
         ctx.fillRect(originX, y, gridW, cellSize);
         ctx.strokeStyle = `rgba(255,255,255,${a})`;
         ctx.lineWidth = 2;
@@ -865,20 +1295,33 @@
         }
         ctx.stroke();
       } else if (f.material === 'stone') {
-        ctx.fillStyle = `rgba(214, 207, 199, ${a * 0.65})`;
+        ctx.fillStyle = `rgba(214, 207, 199, ${a * 0.68})`;
         ctx.fillRect(originX, y, gridW, cellSize);
       } else {
-        ctx.fillStyle = `rgba(255, 140, 30, ${a * 0.9})`;
+        ctx.fillStyle = `rgba(255, 145, 35, ${a * 0.92})`;
         ctx.fillRect(originX, y - cellSize * 0.1, gridW, cellSize * 1.2);
       }
     }
 
-    // Particles
+    // 7. Radial Shockwaves (Bomb & Nut)
+    for (const s of shockwaves) {
+      const a = Math.max(0, s.life / s.maxLife);
+      ctx.save();
+      ctx.strokeStyle = s.color;
+      ctx.globalAlpha = a * 0.85;
+      ctx.lineWidth = 3 * a + 1;
+      ctx.beginPath();
+      ctx.arc(originX + s.x * cellSize, originY + s.y * cellSize, s.radius * cellSize, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 8. Particles
     for (const p of particles) {
       const a = Math.max(0, p.life / p.maxLife);
       const px = originX + p.x * cellSize;
       const py = originY + p.y * cellSize;
-      const r = Math.max(1.8, p.size * cellSize);
+      const r = Math.max(2, p.size * cellSize);
 
       ctx.save();
       ctx.globalAlpha = a;
@@ -926,6 +1369,22 @@
       ctx.restore();
     }
 
+    // 9. Floating Score Popups
+    for (const ft of floatingTexts) {
+      const a = Math.max(0, ft.life / ft.maxLife);
+      const fx = originX + ft.x * cellSize;
+      const fy = originY + ft.y * cellSize;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = `900 ${Math.max(12, Math.round(cellSize * 0.85))}px -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillText(ft.text, fx + 1, fy + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, fx, fy);
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -934,22 +1393,27 @@
     const w = nextCanvas.width;
     const h = nextCanvas.height;
     nextCtx.clearRect(0, 0, w, h);
+
+    if (nextPieceType === 'BOMB' || nextPieceType === 'NUT') {
+      drawSpecialToken(nextCtx, nextPieceType, 4, 4, w - 8, h - 8, performance.now());
+      return;
+    }
+
     const cells = PIECES[nextPieceType];
     const xs = cells.map((c) => c[0]);
     const ys = cells.map((c) => c[1]);
     const minX = Math.min(...xs), maxX = Math.max(...xs);
     const minY = Math.min(...ys), maxY = Math.max(...ys);
-    const cSz = Math.min(w / 4.2, h / 4.2);
+    const span = Math.max(4.5, maxX - minX + 1.4, maxY - minY + 1.4);
+    const cSz = Math.min(w / span, h / span);
     const sx = (w - (maxX - minX + 1) * cSz) / 2;
     const sy = (h - (maxY - minY + 1) * cSz) / 2;
 
+    const sprite = getTileSprite(settings.material, level, true, cSz);
     for (const [cx, cy] of cells) {
       const left = sx + (cx - minX) * cSz;
       const top = sy + (cy - minY) * cSz;
-      nextCtx.fillStyle = pal.activeFill;
-      nextCtx.fillRect(left + 0.8, top + 0.8, cSz - 1.6, cSz - 1.6);
-      nextCtx.fillStyle = pal.activeLight;
-      nextCtx.fillRect(left + 0.8, top + 0.8, cSz - 1.6, cSz * 0.24);
+      nextCtx.drawImage(sprite, left, top, cSz, cSz);
     }
   }
 
@@ -967,6 +1431,7 @@
     rootStyle.setProperty('--btn-pressed', pal.btnPressed);
     rootStyle.setProperty('--btn-border', pal.btnBorder);
     document.getElementById('metaThemeColor').setAttribute('content', pal.appBg);
+    spriteCache.clear();
     drawNextPreview();
   }
 
@@ -989,6 +1454,10 @@
     document.getElementById('valTime').textContent = formatTime(elapsedSec);
     document.getElementById('valMeta').textContent = `${t.level} ${level} • ${t.patterns[currentPattern]}`;
     document.getElementById('btnPause').textContent = isPaused ? '▶' : '⏸';
+
+    const rem = countCellsOfGen(targetGen);
+    const pct = Math.max(0, Math.min(100, Math.round((rem / initialTargetCount) * 100)));
+    document.getElementById('waveBarFill').style.width = `${pct}%`;
   }
 
   function showBonus(msg) {
@@ -1049,7 +1518,6 @@ ${t.newRecord}` : '');
     document.getElementById('lblAuthorSec').textContent = t.authorSec;
     document.getElementById('btnCloseSettings').textContent = t.close;
 
-    // Materials
     const matGrid = document.getElementById('materialGrid');
     matGrid.innerHTML = '';
     for (const mat of MATERIALS) {
@@ -1058,7 +1526,7 @@ ${t.newRecord}` : '');
       const div = document.createElement('div');
       div.className = `mat-option ${settings.material === mat ? 'selected' : ''}`;
       div.innerHTML = `
-        <div class="mat-swatch" style="background:${pal.activeFill};border:1.5px solid ${pal.terrainDark}"></div>
+        <div class="mat-swatch" style="background:${pal.activeFill};border:1.5px solid ${pal.activeDark}"></div>
         <div><div class="mat-name">${name}</div><div class="mat-effect">${eff}</div></div>
       `;
       div.onclick = () => {
@@ -1070,7 +1538,6 @@ ${t.newRecord}` : '');
       matGrid.appendChild(div);
     }
 
-    // Haptics
     const hapRow = document.getElementById('hapticRow');
     hapRow.innerHTML = '';
     t.haptics.forEach((label, idx) => {
@@ -1086,7 +1553,6 @@ ${t.newRecord}` : '');
       hapRow.appendChild(btn);
     });
 
-    // Language
     const langRow = document.getElementById('langRow');
     langRow.innerHTML = '';
     [['pl', 'Polski (PL)'], ['en', 'English (EN)']].forEach(([code, label]) => {
@@ -1103,7 +1569,7 @@ ${t.newRecord}` : '');
     });
   }
 
-  // --- Controls Wiring (Touch, Pointer, Keyboard) ---
+  // --- Controls Wiring ---
   function bindRepeatButton(id, action) {
     const el = document.getElementById(id);
     let delayId = null, intId = null;
@@ -1149,7 +1615,7 @@ ${t.newRecord}` : '');
   btnRotate.addEventListener('pointerup', () => btnRotate.classList.remove('pressed'));
   btnRotate.addEventListener('pointercancel', () => btnRotate.classList.remove('pressed'));
 
-  // Board touch/drag gestures (horizontal slide + downward swipe for Hard Drop)
+  // Board drag gestures
   let dragActive = false, lastX = 0, lastY = 0, accX = 0, accY = 0, droppedThisGesture = false;
   boardCanvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -1169,13 +1635,13 @@ ${t.newRecord}` : '');
     accX += dx;
     accY += dy;
 
-    const stepPx = Math.max(8, cellSize * 1.15);
+    const stepPx = Math.max(9, cellSize * 1.1);
     while (Math.abs(accX) >= stepPx) {
       if (accX > 0) { moveHorizontal(1); accX -= stepPx; }
       else { moveHorizontal(-1); accX += stepPx; }
       accY = 0;
     }
-    if (!droppedThisGesture && accY > cellSize * 4.5 && Math.abs(accX) < cellSize * 1.2) {
+    if (!droppedThisGesture && accY > cellSize * 4.2 && Math.abs(accX) < cellSize * 1.2) {
       droppedThisGesture = true;
       hardDrop();
     }
@@ -1184,7 +1650,6 @@ ${t.newRecord}` : '');
   boardCanvas.addEventListener('pointerup', endDrag);
   boardCanvas.addEventListener('pointercancel', endDrag);
 
-  // Header buttons
   document.getElementById('btnPause').onclick = () => {
     unlockAudio();
     if (isGameOver) return;
@@ -1213,7 +1678,6 @@ ${t.newRecord}` : '');
     renderSettingsModal();
   };
 
-  // Keyboard support (bonus for desktop testing)
   window.addEventListener('keydown', (e) => {
     unlockAudio();
     if (e.key === 'ArrowLeft') moveHorizontal(-1);
@@ -1226,7 +1690,6 @@ ${t.newRecord}` : '');
     if (e.key === 'ArrowDown') fastDropActive = false;
   });
 
-  // Auto-pause when switching apps on iPhone
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && !isGameOver && !isPaused) {
       isPaused = true;
@@ -1269,11 +1732,10 @@ ${t.newRecord}` : '');
       }
     }
 
-    render();
+    render(now);
     requestAnimationFrame(loop);
   }
 
-  // Register Service Worker for offline PWA support
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

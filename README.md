@@ -1,10 +1,12 @@
-# Rift Craft — PWA (iPhone / GitHub Pages)
+# Rift Craft — PWA v2 (20×40, Bomba & Orzeszek, Level Shades)
 
-Progressive Web App version of **Rift Craft**, optimized for iPhone Safari (standalone fullscreen mode, safe-area support, offline Service Worker, Web Audio synthesizer).
+Updated PWA build for iPhone Safari / GitHub Pages.
 
-## Deploying on GitHub Pages
-1. Create a new GitHub repository (e.g. `rift-craft`).
-2. Upload all files from this folder directly to the repository root (`index.html`, `styles.css`, `app.js`, `manifest.webmanifest`, `sw.js`, `icons/`).
-3. Go to **Settings → Pages → Build and deployment → Source: Deploy from a branch**, select `main` and `/ (root)`, then click **Save**.
-4. Open the generated `https://<your-username>.github.io/<repo-name>/` URL in **Safari on iPhone**.
-5. Tap **Share → Add to Home Screen** to install Rift Craft as a full-screen offline app.
+## What's New in v2
+- **20×40 board** with 25% larger cells (+56% surface area per block).
+- **Updated piece set**: removed straight-2 (`I2`), added straight-5 (`I5`) and 3×3 square (`O3`).
+- **Generation-based levels & shade progression**: clearing all blocks of the current generation advances the level, increases drop speed, rises a new 20-row carved pattern in the new shade, and shifts falling pieces to the next shade.
+- **2 special pieces (random once per 30 pieces)**:
+  - **Bomba**: detonates on landing, clearing a 5-block-diameter circle.
+  - **Orzeszek (Acorn)**: fills all empty cells within a 5-block-diameter circle on landing.
+- **Upgraded procedural graphics**: offscreen-cached high-DPI sprites with wood knots/grain, glass caustics, chiseled stone speckles, brushed metal with corner rivets, drop guide beams, shockwave rings, and floating score popups.
