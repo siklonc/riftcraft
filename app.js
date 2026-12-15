@@ -1,19 +1,44 @@
 (() => {
   'use strict';
 
-  // --- Board & Gameplay Constants (20x40) ---
+  // --- Board & Gameplay Constants (20x40, constant drop speed) ---
   const COLS = 20;
   const ROWS = 40;
-  const INITIAL_PATTERN_HEIGHT = 28;
-  const RISING_PATTERN_HEIGHT = 20;
   const CELL_EMPTY = 0; // solid cells store (gen + 1), so 1 = gen 0 (original), 2 = gen 1, etc.
-  const SPECIAL_CYCLE = 30;
-  const CIRCLE_RADIUS_SQ = 6.0; // diameter = 5 blocks (radius ~2.45 cells)
+  const DROP_TICK_MS = 540; // constant speed (no speed-ups across levels or difficulty)
+  const FAST_DROP_TICK_MS = 42;
+  const BOMB_RADIUS_SQ = 12.25; // 2x blast area (~38 cells, diameter 7 blocks, radius 3.5)
+  const NUT_RADIUS_SQ = 6.0;    // unchanged (~20 cells, diameter 5 blocks, radius ~2.45)
 
   const MATERIALS = ['wood', 'glass', 'stone', 'metal'];
+  const DIFFICULTIES = ['easy', 'medium', 'hard'];
   const PATTERNS = ['canyon', 'car', 'cat', 'rocket', 'tree', 'hourglass'];
 
-  // 11 standard pieces (I2 removed; I5 & 3x3 square O3 added)
+  const DIFFICULTY_CONFIG = {
+    easy: {
+      initialHeight: 24,
+      risingHeight: 16,
+      minRiftWidth: 5,
+      plusMinGap: 35,     // PLUS at most once every 35 pieces
+      specialMaxGap: 20   // Bomb/Seed at least once every 20 pieces
+    },
+    medium: {
+      initialHeight: 28,
+      risingHeight: 20,
+      minRiftWidth: 4,
+      plusMinGap: 30,     // PLUS at most once every 30 pieces
+      specialMaxGap: 25   // Bomb/Seed at least once every 25 pieces
+    },
+    hard: {
+      initialHeight: 31,
+      risingHeight: 23,
+      minRiftWidth: 3,
+      plusMinGap: 25,     // PLUS at most once every 25 pieces
+      specialMaxGap: 30   // Bomb/Seed at least once every 30 pieces
+    }
+  };
+
+  // 11 standard pieces + 2 special tokens
   const PIECES = {
     I3:   [[-1,0],[0,0],[1,0]],
     I4:   [[-1,0],[0,0],[1,0],[2,0]],
@@ -26,45 +51,44 @@
     Z:    [[-1,0],[0,0],[0,1],[1,1]],
     T:    [[-1,0],[0,0],[1,0],[0,-1]],
     PLUS: [[0,0],[-1,0],[1,0],[0,-1],[0,1]],
-    // Special 2x2 tokens (trigger 5-block diameter circle on landing)
     BOMB: [[0,0],[1,0],[0,1],[1,1]],
     NUT:  [[0,0],[1,0],[0,1],[1,1]]
   };
-  const STANDARD_KEYS = ['I3', 'I4', 'I5', 'O2', 'O3', 'L', 'J', 'S', 'Z', 'T', 'PLUS'];
+  const STANDARD_WITHOUT_PLUS = ['I3', 'I4', 'I5', 'O2', 'O3', 'L', 'J', 'S', 'Z', 'T'];
 
   // Curated shade variations per generation for each material
   const MATERIAL_SHADES = {
     wood: [
-      { fill: '#754726', light: '#A36A3E', dark: '#452611', grain: '#3B1E0B' }, // Gen 0: Classic Oak
-      { fill: '#8C4A2B', light: '#BA6E47', dark: '#542713', grain: '#421B0A' }, // Gen 1: Warm Cherry
-      { fill: '#63412C', light: '#8F6449', dark: '#382214', grain: '#2B180D' }, // Gen 2: Dark Walnut
-      { fill: '#965D2E', light: '#C4854D', dark: '#593314', grain: '#47260B' }, // Gen 3: Honey Teak
-      { fill: '#7A3828', light: '#A85844', dark: '#471C12', grain: '#38130A' }, // Gen 4: Mahogany
-      { fill: '#87633A', light: '#B58C5C', dark: '#4F371C', grain: '#3D2912' }  // Gen 5: Smoked Ash
+      { fill: '#754726', light: '#A36A3E', dark: '#452611', grain: '#3B1E0B' },
+      { fill: '#8C4A2B', light: '#BA6E47', dark: '#542713', grain: '#421B0A' },
+      { fill: '#63412C', light: '#8F6449', dark: '#382214', grain: '#2B180D' },
+      { fill: '#965D2E', light: '#C4854D', dark: '#593314', grain: '#47260B' },
+      { fill: '#7A3828', light: '#A85844', dark: '#471C12', grain: '#38130A' },
+      { fill: '#87633A', light: '#B58C5C', dark: '#4F371C', grain: '#3D2912' }
     ],
     glass: [
-      { fill: '#2B5B7D', light: '#7CC3F0', dark: '#15344A', grain: '#B8E6FF' }, // Gen 0: Glacier Blue
-      { fill: '#266963', light: '#73D6CC', dark: '#123D39', grain: '#B5FFF7' }, // Gen 1: Sea Emerald
-      { fill: '#454C82', light: '#99A3EB', dark: '#23284D', grain: '#D6DCFF' }, // Gen 2: Sapphire Iris
-      { fill: '#634373', light: '#C294D9', dark: '#372142', grain: '#F0D4FF' }, // Gen 3: Amethyst
-      { fill: '#2E6B8A', light: '#87D5FA', dark: '#163D52', grain: '#CCF0FF' }, // Gen 4: Cerulean
-      { fill: '#3E6B58', light: '#8FD1B5', dark: '#1F3D30', grain: '#CEF7E5' }  // Gen 5: Seafoam Jade
+      { fill: '#2B5B7D', light: '#7CC3F0', dark: '#15344A', grain: '#B8E6FF' },
+      { fill: '#266963', light: '#73D6CC', dark: '#123D39', grain: '#B5FFF7' },
+      { fill: '#454C82', light: '#99A3EB', dark: '#23284D', grain: '#D6DCFF' },
+      { fill: '#634373', light: '#C294D9', dark: '#372142', grain: '#F0D4FF' },
+      { fill: '#2E6B8A', light: '#87D5FA', dark: '#163D52', grain: '#CCF0FF' },
+      { fill: '#3E6B58', light: '#8FD1B5', dark: '#1F3D30', grain: '#CEF7E5' }
     ],
     stone: [
-      { fill: '#4E5359', light: '#7E858F', dark: '#2D3034', grain: '#222529' }, // Gen 0: Slate
-      { fill: '#695C4E', light: '#998977', dark: '#3D342B', grain: '#2E2720' }, // Gen 1: Sandstone
-      { fill: '#465452', light: '#738784', dark: '#27302F', grain: '#1C2423' }, // Gen 2: Serpentine
-      { fill: '#5C545E', light: '#8B818E', dark: '#353037', grain: '#272329' }, // Gen 3: Porphyry
-      { fill: '#6B5349', light: '#9C7E71', dark: '#3E2E28', grain: '#2E211C' }, // Gen 4: Terracotta Rock
-      { fill: '#4A5563', light: '#79889C', dark: '#293038', grain: '#1E242B' }  // Gen 5: Blue Basalt
+      { fill: '#4E5359', light: '#7E858F', dark: '#2D3034', grain: '#222529' },
+      { fill: '#695C4E', light: '#998977', dark: '#3D342B', grain: '#2E2720' },
+      { fill: '#465452', light: '#738784', dark: '#27302F', grain: '#1C2423' },
+      { fill: '#5C545E', light: '#8B818E', dark: '#353037', grain: '#272329' },
+      { fill: '#6B5349', light: '#9C7E71', dark: '#3E2E28', grain: '#2E211C' },
+      { fill: '#4A5563', light: '#79889C', dark: '#293038', grain: '#1E242B' }
     ],
     metal: [
-      { fill: '#4A5461', light: '#8A99AD', dark: '#272D36', grain: '#B8C7DB' }, // Gen 0: Brushed Steel
-      { fill: '#695542', light: '#AD9074', dark: '#3B2E22', grain: '#E0C3A4' }, // Gen 1: Aged Bronze
-      { fill: '#45596B', light: '#83A3BF', dark: '#24313D', grain: '#B5D4F0' }, // Gen 2: Titanium Blue
-      { fill: '#6E4C3E', light: '#B58470', dark: '#3D271E', grain: '#E8B7A2' }, // Gen 3: Forged Copper
-      { fill: '#565948', light: '#969C81', dark: '#2E3026', grain: '#C7CCA8' }, // Gen 4: Gunmetal Brass
-      { fill: '#524D63', light: '#928AAB', dark: '#2B2836', grain: '#C4BBE0' }  // Gen 5: Cobalt Alloy
+      { fill: '#4A5461', light: '#8A99AD', dark: '#272D36', grain: '#B8C7DB' },
+      { fill: '#695542', light: '#AD9074', dark: '#3B2E22', grain: '#E0C3A4' },
+      { fill: '#45596B', light: '#83A3BF', dark: '#24313D', grain: '#B5D4F0' },
+      { fill: '#6E4C3E', light: '#B58470', dark: '#3D271E', grain: '#E8B7A2' },
+      { fill: '#565948', light: '#969C81', dark: '#2E3026', grain: '#C7CCA8' },
+      { fill: '#524D63', light: '#928AAB', dark: '#2B2836', grain: '#C4BBE0' }
     ]
   };
 
@@ -117,6 +141,7 @@
       settings: 'Ustawienia', pause: 'PAUZA', resume: 'Wznów', restart: 'Nowa gra',
       gameOver: 'KONIEC GRY', finalScore: 'Twój wynik', newRecord: 'NOWY REKORD!',
       playAgain: 'Zagraj ponownie', materialSec: 'Materiał planszy i klocków',
+      diffSec: 'Poziom trudności',
       hapticsSec: 'Haptyka (wibracje)', soundSec: 'Dźwięki',
       soundOn: 'Włączone', soundOff: 'Wyłączone', langSec: 'Język interfejsu',
       authorSec: 'O autorze', close: 'Zamknij',
@@ -124,9 +149,15 @@
       levelUp: (lvl) => `POZIOM ${lvl}! NOWY ODCIEN`,
       fullClear: 'CZYSTA PLANSZA! +300 PKT',
       bombTitle: 'BOMBA!',
-      nutTitle: 'ORZESZEK!',
+      nutTitle: 'ZIARENKO!',
       combo: (n, pts) => `${n} WIERSZE! +${pts} PKT`,
       materials: { wood: ['Drewno','Płonie'], glass: ['Szkło','Pęka'], stone: ['Kamień','Kruszy się'], metal: ['Metal','Topi się'] },
+      difficulties: { easy: 'Łatwy', medium: 'Średni', hard: 'Trudny' },
+      diffHints: {
+        easy: 'Szersza szczelina • + maks. co 35 • Bomba/Ziarenko min. co 20',
+        medium: 'Standardowa szczelina • + maks. co 30 • Bomba/Ziarenko min. co 25',
+        hard: 'Węższa szczelina • + maks. co 25 • Bomba/Ziarenko min. co 30'
+      },
       haptics: ['Wył.', 'Lekka', 'Średnia', 'Mocna'],
       patterns: { canyon: 'Kanion', car: 'Samochód', cat: 'Kot', rocket: 'Rakieta', tree: 'Drzewo', hourglass: 'Klepsydra' }
     },
@@ -135,6 +166,7 @@
       settings: 'Settings', pause: 'PAUSED', resume: 'Resume', restart: 'New Game',
       gameOver: 'GAME OVER', finalScore: 'Final Score', newRecord: 'NEW HIGH SCORE!',
       playAgain: 'Play Again', materialSec: 'Board & Block Material',
+      diffSec: 'Difficulty Level',
       hapticsSec: 'Haptics (Vibration)', soundSec: 'Sound Effects',
       soundOn: 'On', soundOff: 'Off', langSec: 'Interface Language',
       authorSec: 'About the Author', close: 'Close',
@@ -142,17 +174,23 @@
       levelUp: (lvl) => `LEVEL ${lvl}! NEW SHADE`,
       fullClear: 'BOARD CLEARED! +300 PTS',
       bombTitle: 'BOMB!',
-      nutTitle: 'ACORN!',
+      nutTitle: 'SEED!',
       combo: (n, pts) => `${n} LINES! +${pts} PTS`,
       materials: { wood: ['Wood','Burns'], glass: ['Glass','Shatters'], stone: ['Stone','Crumbles'], metal: ['Metal','Melts'] },
+      difficulties: { easy: 'Easy', medium: 'Medium', hard: 'Hard' },
+      diffHints: {
+        easy: 'Wider rift • + max 1/35 • Bomb/Seed min 1/20',
+        medium: 'Standard rift • + max 1/30 • Bomb/Seed min 1/25',
+        hard: 'Tighter rift • + max 1/25 • Bomb/Seed min 1/30'
+      },
       haptics: ['Off', 'Light', 'Medium', 'Strong'],
       patterns: { canyon: 'Canyon', car: 'Car', cat: 'Cat', rocket: 'Rocket', tree: 'Tree', hourglass: 'Hourglass' }
     }
   };
 
   // --- Settings & Storage ---
-  const STORAGE_KEY = 'rift_craft_pwa_settings_v2';
-  const HIGHSCORE_KEY = 'rift_craft_pwa_highscore_v2';
+  const STORAGE_KEY = 'rift_craft_pwa_settings_v3';
+  const HIGHSCORE_KEY = 'rift_craft_pwa_highscore_v3';
 
   function loadSettings() {
     try {
@@ -161,13 +199,14 @@
         const parsed = JSON.parse(raw);
         return {
           material: MATERIALS.includes(parsed.material) ? parsed.material : 'wood',
+          difficulty: DIFFICULTIES.includes(parsed.difficulty) ? parsed.difficulty : 'medium',
           hapticLevel: Number.isInteger(parsed.hapticLevel) ? parsed.hapticLevel : 2,
           soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
           language: parsed.language === 'en' ? 'en' : 'pl'
         };
       }
     } catch (_) {}
-    return { material: 'wood', hapticLevel: 2, soundEnabled: true, language: 'pl' };
+    return { material: 'wood', difficulty: 'medium', hapticLevel: 2, soundEnabled: true, language: 'pl' };
   }
 
   function saveSettings() {
@@ -186,7 +225,7 @@
 
   let settings = loadSettings();
 
-  // --- Procedural Web Audio Synthesizer ---
+  // --- Procedural Web Audio Synthesizer (iOS Safari safe) ---
   let audioCtx = null;
   function unlockAudio() {
     if (!audioCtx) {
@@ -258,8 +297,8 @@
       else { playTone(520, 480, 0.12, 'triangle', 0.15); playTone(1180, 1140, 0.10, 'sine', 0.10); }
     },
     bomb() {
-      playNoise(0.45, 240, 'lowpass', 0.36);
-      playTone(130, 32, 0.42, 'sawtooth', 0.28);
+      playNoise(0.50, 220, 'lowpass', 0.40);
+      playTone(115, 28, 0.48, 'sawtooth', 0.30);
     },
     nut() {
       [392.0, 523.25, 659.25].forEach((f, idx) => {
@@ -298,42 +337,50 @@
     const lvl = settings.hapticLevel;
     if (lvl === 0) return;
     const scale = lvl === 1 ? 0.5 : lvl === 2 ? 0.8 : 1.0;
-    const msMap = { tick: 10, lock: 20, clear: 45, full: 95, bomb: 110 };
+    const msMap = { tick: 10, lock: 20, clear: 45, full: 95, bomb: 135 };
     const ms = Math.round((msMap[type] || 15) * scale);
     if (navigator.vibrate) {
       try { navigator.vibrate(ms); } catch (_) {}
     }
     if (type === 'clear' || type === 'full' || type === 'bomb') {
-      const amp = type === 'bomb' ? 9 : (type === 'full' ? 7 : 3.5);
+      const amp = type === 'bomb' ? 11 : (type === 'full' ? 7 : 3.5);
       shakeAmp = Math.max(shakeAmp, amp * scale);
     }
   }
 
-  // --- Pattern Generator (20 cols, min opening width >= 4 for I5 & 3x3 O3) ---
-  function enforcePlayability(rawSpans) {
+  // --- Pattern Generator (20 cols, difficulty-adjusted min rift width) ---
+  function enforcePlayability(rawSpans, minWidth) {
+    const minOverlap = Math.max(2, minWidth - 1);
+    const maxLeft = Math.max(1, COLS - minWidth - 1);
     const res = [];
     for (let i = 0; i < rawSpans.length; i++) {
       let [l, r] = rawSpans[i];
-      l = Math.max(1, Math.min(COLS - 6, l));
-      r = Math.max(l + 3, Math.min(COLS - 2, r));
+      l = Math.max(1, Math.min(maxLeft, l));
+      r = Math.max(l + minWidth - 1, Math.min(COLS - 2, r));
       if (i > 0) {
         const [pl, pr] = res[i - 1];
         const ovL = Math.max(l, pl);
         const ovR = Math.min(r, pr);
-        if (ovR - ovL + 1 < 3) {
+        if (ovR - ovL + 1 < minOverlap) {
           const mid = Math.floor((pl + pr) / 2);
-          l = Math.max(1, Math.min(l, mid - 2));
-          r = Math.min(COLS - 2, Math.max(r, mid + 2));
+          const half = Math.floor(minOverlap / 2);
+          l = Math.max(1, Math.min(l, mid - half));
+          r = Math.min(COLS - 2, Math.max(r, l + minWidth - 1, mid + half));
         }
         if (l < pl - 2) l = pl - 2;
         if (r > pr + 2) r = pr + 2;
+        if (r - l + 1 < minWidth) {
+          r = Math.min(COLS - 2, l + minWidth - 1);
+          if (r - l + 1 < minWidth) l = Math.max(1, r - minWidth + 1);
+        }
       }
       res.push([l, r]);
     }
     return res;
   }
 
-  function generatePattern(height, genIndex, excludeKind = null) {
+  function generatePattern(height, genIndex, minWidth = 4, excludeKind = null) {
+    const clampedMinW = Math.max(3, Math.min(6, minWidth));
     const pool = PATTERNS.filter((k) => k !== excludeKind);
     const kind = pool[Math.floor(Math.random() * pool.length)];
     const spans = [];
@@ -341,21 +388,21 @@
 
     if (kind === 'canyon') {
       let c = center;
-      let drift = Math.random() < 0.5 ? 0.3 : -0.3;
+      let drift = Math.random() < 0.5 ? 0.35 : -0.35;
       const funnel = Math.max(4, Math.round(height * 0.22));
-      let curW = 4;
+      let curW = clampedMinW;
       for (let i = 0; i < height; i++) {
         if (i < funnel) {
-          curW = Math.max(4, Math.round(14 - (i / funnel) * 9));
+          curW = Math.max(clampedMinW, Math.round(14 - (i / funnel) * (14 - clampedMinW - 1)));
         } else {
-          if (i % 5 === 0) curW = 4 + Math.floor(Math.random() * 2); // 4 or 5 cols wide
-          if (Math.random() < 0.24) drift = Math.random() * 1.0 - 0.5;
+          if (i % 5 === 0) curW = clampedMinW + Math.floor(Math.random() * 2);
+          if (Math.random() < 0.26) drift = Math.random() * 1.1 - 0.55;
           c += drift;
           if (c < 4) { c = 4; drift = Math.abs(drift); }
           if (c > 15) { c = 15; drift = -Math.abs(drift); }
         }
-        const l = Math.max(1, Math.min(COLS - 5, Math.round(c) - Math.floor(curW / 2)));
-        spans.push([l, Math.min(COLS - 2, l + curW - 1)]);
+        const l = Math.max(1, Math.min(COLS - clampedMinW - 1, Math.round(c) - Math.floor(curW / 2)));
+        spans.push([l, Math.min(COLS - 2, Math.max(l + clampedMinW - 1, l + curW - 1))]);
       }
     } else {
       const phase = Math.random() * 0.6;
@@ -391,7 +438,6 @@
           else if (p < 0.36) hw = Math.round(2 + ((p - 0.14) / 0.22) * 3);
           else if (p < 0.44) hw = 2;
           else if (p < 0.68) hw = Math.round(2 + ((p - 0.44) / 0.24) * 4);
-          else if (p < 0.90) hw = 2;
           else hw = 2;
         } else {
           const wave = Math.abs(Math.sin(p * Math.PI + phase));
@@ -401,7 +447,7 @@
       }
     }
 
-    const smoothed = enforcePlayability(spans);
+    const smoothed = enforcePlayability(spans, clampedMinW);
     const cellVal = genIndex + 1;
     const rows = smoothed.map(([l, r]) => {
       const arr = new Uint8Array(COLS);
@@ -443,10 +489,11 @@
   let score = 0;
   let highScore = loadHighScore();
   let level = 1;
-  let targetGen = 0;          // generation currently being cleared to advance level
-  let initialTargetCount = 1; // for HUD progress bar
-  let cycleCount = 0;         // counts pieces 0..29
-  let specialSlotInCycle = 15;
+  let targetGen = 0;
+  let initialTargetCount = 1;
+  let piecesSinceLastPlus = 0;
+  let piecesSinceLastSpecial = 0;
+  let nextSpecialTarget = 20;
   let elapsedSec = 0;
   let isPaused = false;
   let isGameOver = false;
@@ -458,19 +505,35 @@
   let floatingTexts = [];
   let bonusTimer = 0;
 
-  function pickNextSpecialSlot() {
-    specialSlotInCycle = Math.floor(Math.random() * SPECIAL_CYCLE);
+  function getDiffCfg() {
+    return DIFFICULTY_CONFIG[settings.difficulty] || DIFFICULTY_CONFIG.medium;
+  }
+
+  function pickNextSpecialTarget(cfg) {
+    const minGap = Math.max(10, Math.floor((cfg.specialMaxGap * 6) / 10));
+    return minGap + Math.floor(Math.random() * (cfg.specialMaxGap - minGap + 1));
   }
 
   function drawNextPiece() {
-    const slot = cycleCount % SPECIAL_CYCLE;
-    if (slot === 0) pickNextSpecialSlot();
-    cycleCount++;
-    if (slot === specialSlotInCycle) {
+    const cfg = getDiffCfg();
+    piecesSinceLastSpecial++;
+    piecesSinceLastPlus++;
+
+    // Guarantee Bomb or Seed at least once every 20 / 25 / 30 pieces
+    if (piecesSinceLastSpecial >= Math.min(nextSpecialTarget, cfg.specialMaxGap)) {
+      piecesSinceLastSpecial = 0;
+      nextSpecialTarget = pickNextSpecialTarget(cfg);
       return Math.random() < 0.5 ? 'BOMB' : 'NUT';
     }
+
+    // Cap PLUS cross to at most once every 35 / 30 / 25 pieces
+    if (piecesSinceLastPlus >= cfg.plusMinGap && Math.random() < 0.25) {
+      piecesSinceLastPlus = 0;
+      return 'PLUS';
+    }
+
     if (pieceBag.length === 0) {
-      pieceBag = [...STANDARD_KEYS];
+      pieceBag = [...STANDARD_WITHOUT_PLUS];
       for (let i = pieceBag.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [pieceBag[i], pieceBag[j]] = [pieceBag[j], pieceBag[i]];
@@ -523,6 +586,7 @@
   }
 
   function startNewGame() {
+    const cfg = getDiffCfg();
     pieceBag = [];
     pendingRiseRows = [];
     particles = [];
@@ -533,7 +597,9 @@
     score = 0;
     level = 1;
     targetGen = 0;
-    cycleCount = 0;
+    piecesSinceLastPlus = 0;
+    piecesSinceLastSpecial = 0;
+    nextSpecialTarget = pickNextSpecialTarget(cfg);
     elapsedSec = 0;
     isPaused = false;
     isGameOver = false;
@@ -541,7 +607,7 @@
     hideOverlayModal();
 
     board = Array.from({ length: ROWS }, () => new Uint8Array(COLS));
-    const gen = generatePattern(INITIAL_PATTERN_HEIGHT, 0);
+    const gen = generatePattern(cfg.initialHeight, 0, cfg.minRiftWidth);
     currentPattern = gen.kind;
     const startRow = ROWS - gen.rows.length;
     for (let i = 0; i < gen.rows.length; i++) {
@@ -625,9 +691,10 @@
     if (!activePiece) return;
     const t = I18N[settings.language];
     const pal = PALETTES[settings.material];
+    const cfg = getDiffCfg();
 
     if (activePiece.type === 'BOMB') {
-      // Detonate circle of diameter 5 blocks around center (x + 0.5, y + 0.5)
+      // 2x blast area: diameter 7 blocks (radius^2 = 12.25)
       const cx = activePiece.x + 0.5;
       const cy = activePiece.y + 0.5;
       let destroyed = 0;
@@ -635,21 +702,21 @@
         for (let c = 0; c < COLS; c++) {
           const dx = c - cx;
           const dy = r - cy;
-          if (dx * dx + dy * dy <= CIRCLE_RADIUS_SQ && board[r][c] !== CELL_EMPTY) {
+          if (dx * dx + dy * dy <= BOMB_RADIUS_SQ && board[r][c] !== CELL_EMPTY) {
             board[r][c] = CELL_EMPTY;
             destroyed++;
-            spawnCellBurst(c, r, settings.material, 3);
+            spawnCellBurst(c, r, settings.material, 2);
           }
         }
       }
       const pts = destroyed * 2;
       score += pts;
-      shockwaves.push({ x: cx + 0.5, y: cy + 0.5, radius: 0.4, maxRadius: 3.1, life: 0.42, maxLife: 0.42, color: '#FF6B35' });
+      shockwaves.push({ x: cx + 0.5, y: cy + 0.5, radius: 0.5, maxRadius: 4.2, life: 0.48, maxLife: 0.48, color: '#FF6B35' });
       Sound.bomb();
       triggerHaptic('bomb');
       spawnFloatingText(cx + 0.5, cy, `${t.bombTitle} +${pts}`, '#FF9F1C');
     } else if (activePiece.type === 'NUT') {
-      // Fill empty cells in a circle of diameter 5 blocks with current shade
+      // Unchanged: diameter 5 blocks (radius^2 = 6.0)
       const cx = activePiece.x + 0.5;
       const cy = activePiece.y + 0.5;
       const fillVal = activePiece.gen + 1;
@@ -658,7 +725,7 @@
         for (let c = 0; c < COLS; c++) {
           const dx = c - cx;
           const dy = r - cy;
-          if (dx * dx + dy * dy <= CIRCLE_RADIUS_SQ && board[r][c] === CELL_EMPTY) {
+          if (dx * dx + dy * dy <= NUT_RADIUS_SQ && board[r][c] === CELL_EMPTY) {
             board[r][c] = fillVal;
             filled++;
             spawnCellBurst(c, r, 'wood', 2);
@@ -672,7 +739,6 @@
       triggerHaptic('clear');
       spawnFloatingText(cx + 0.5, cy, `${t.nutTitle} +${pts}`, '#FFE066');
     } else {
-      // Place normal piece cells with current generation shade
       const cellVal = activePiece.gen + 1;
       for (const [cx, cy] of pieceCells(activePiece)) {
         if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
@@ -715,7 +781,7 @@
       if (n >= 2) showBonus(t.combo(n, gained));
     }
 
-    // Check if entire board is empty
+    // Full board clear bonus (+300 pts)
     const isBoardEmpty = board.every((row) => row.every((cell) => cell === CELL_EMPTY));
     if (isBoardEmpty && pendingRiseRows.length === 0) {
       score += 300;
@@ -723,12 +789,12 @@
       spawnFloatingText(COLS / 2, ROWS / 2, '+300', '#FFE066');
     }
 
-    // Check Level Progression: have all blocks of targetGen disappeared?
+    // Level Progression: have all blocks of targetGen disappeared? (speed stays constant)
     const remainingTarget = countCellsOfGen(targetGen);
     if (remainingTarget === 0) {
       level += 1;
       targetGen = level - 1;
-      const gen = generatePattern(RISING_PATTERN_HEIGHT, targetGen, currentPattern);
+      const gen = generatePattern(cfg.risingHeight, targetGen, cfg.minRiftWidth, currentPattern);
       currentPattern = gen.kind;
       pendingRiseRows = gen.rows;
       initialTargetCount = Math.max(1, countCellsOfGen(targetGen));
@@ -742,13 +808,12 @@
       saveHighScore(highScore);
     }
 
-    // Spawn next piece with new generation shade (level)
     const spawned = {
       type: nextPieceType,
       x: Math.floor(COLS / 2) - 1,
       y: 1,
       rotation: 0,
-      gen: level // falling pieces belong to the upcoming shade!
+      gen: level
     };
     nextPieceType = drawNextPiece();
     drawNextPreview();
@@ -865,7 +930,7 @@
     }
   }
 
-  // --- Offscreen Procedural Sprite Cache for Rich Textures ---
+  // --- Offscreen Procedural Sprite Cache ---
   const spriteCache = new Map();
 
   function getTileSprite(material, gen, isActive, pxSize) {
@@ -889,13 +954,11 @@
     const bevel = Math.max(2, sz * 0.17);
     const r = Math.max(1.5, sz * 0.12);
 
-    // Rounded block body
     c.beginPath();
     c.roundRect(0.5, 0.5, sz - 1, sz - 1, r);
     c.fillStyle = fill;
     c.fill();
 
-    // Rich inner gradient
     const innerGrad = c.createLinearGradient(0, 0, sz, sz);
     innerGrad.addColorStop(0, 'rgba(255,255,255,0.16)');
     innerGrad.addColorStop(0.55, 'rgba(255,255,255,0)');
@@ -903,12 +966,10 @@
     c.fillStyle = innerGrad;
     c.fill();
 
-    // Clip interior for procedural texture
     c.save();
     c.clip();
 
     if (material === 'wood') {
-      // Multi-line organic wood grain + subtle knot ring
       c.strokeStyle = grain;
       c.globalAlpha = 0.34;
       c.lineWidth = Math.max(1, sz * 0.06);
@@ -918,12 +979,10 @@
         c.bezierCurveTo(sz * 0.35, sz * (g - 0.08), sz * 0.65, sz * (g + 0.08), sz, sz * g);
         c.stroke();
       }
-      // Subtle wood knot
       c.beginPath();
       c.ellipse(sz * 0.66, sz * 0.45, sz * 0.14, sz * 0.07, 0.2, 0, Math.PI * 2);
       c.stroke();
     } else if (material === 'glass') {
-      // Frosted inner core + crisp diagonal specular highlights
       c.strokeStyle = grain;
       c.globalAlpha = 0.42;
       c.lineWidth = Math.max(1, sz * 0.07);
@@ -939,7 +998,6 @@
       c.closePath();
       c.fill();
     } else if (material === 'stone') {
-      // Chiseled stone speckles & micro-fissures
       c.fillStyle = grain;
       c.globalAlpha = 0.42;
       const pts = [[0.26,0.30,0.06],[0.70,0.28,0.05],[0.45,0.62,0.07],[0.74,0.72,0.05],[0.28,0.74,0.04]];
@@ -957,7 +1015,6 @@
       c.lineTo(sz * 0.55, sz * 0.40);
       c.stroke();
     } else if (material === 'metal') {
-      // Anisotropic brushed metal lines + 4 corner micro-rivets
       c.strokeStyle = grain;
       c.globalAlpha = 0.22;
       c.lineWidth = 1;
@@ -978,7 +1035,6 @@
       }
     }
 
-    // 3D Chamfered Bevel Rim
     c.globalAlpha = 0.72;
     c.fillStyle = light;
     c.beginPath();
@@ -1007,7 +1063,6 @@
 
     c.restore();
 
-    // Crisp outer border
     c.strokeStyle = isActive ? pal.activeGlow : dark;
     c.lineWidth = isActive ? 1.5 : 1.0;
     c.beginPath();
@@ -1032,7 +1087,7 @@
     const wrap = boardCanvas.parentElement;
     const availW = wrap.clientWidth - 16;
     const availH = wrap.clientHeight - 8;
-    const aspect = COLS / ROWS; // 0.5
+    const aspect = COLS / ROWS;
     let cssW = availH * aspect;
     let cssH = availH;
     if (cssW > availW) {
@@ -1061,7 +1116,6 @@
 
     targetCtx.save();
     if (type === 'BOMB') {
-      // Glowing danger aura
       const aura = targetCtx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 1.35 * pulse);
       aura.addColorStop(0, 'rgba(255, 110, 40, 0.75)');
       aura.addColorStop(1, 'rgba(255, 60, 0, 0)');
@@ -1070,7 +1124,6 @@
       targetCtx.arc(cx, cy, rad * 1.35 * pulse, 0, Math.PI * 2);
       targetCtx.fill();
 
-      // Iron bomb sphere
       const sphere = targetCtx.createRadialGradient(cx - rad * 0.3, cy - rad * 0.3, rad * 0.1, cx, cy, rad);
       sphere.addColorStop(0, '#5C6470');
       sphere.addColorStop(0.55, '#23272E');
@@ -1083,7 +1136,6 @@
       targetCtx.lineWidth = 1.6;
       targetCtx.stroke();
 
-      // Fuse & animated spark
       targetCtx.strokeStyle = '#D9B382';
       targetCtx.lineWidth = 2;
       targetCtx.beginPath();
@@ -1096,7 +1148,6 @@
       targetCtx.arc(cx + rad * 0.92, cy - rad * 0.72, rad * 0.22 * pulse, 0, Math.PI * 2);
       targetCtx.fill();
     } else {
-      // NUT (Acorn / Hazelnut)
       const aura = targetCtx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 1.35 * pulse);
       aura.addColorStop(0, 'rgba(255, 214, 102, 0.65)');
       aura.addColorStop(1, 'rgba(255, 180, 40, 0)');
@@ -1105,7 +1156,6 @@
       targetCtx.arc(cx, cy, rad * 1.35 * pulse, 0, Math.PI * 2);
       targetCtx.fill();
 
-      // Acorn body
       const bodyGrad = targetCtx.createRadialGradient(cx - rad * 0.25, cy, rad * 0.1, cx, cy + rad * 0.1, rad * 0.85);
       bodyGrad.addColorStop(0, '#F5C278');
       bodyGrad.addColorStop(0.6, '#C47D35');
@@ -1118,14 +1168,12 @@
       targetCtx.lineWidth = 1.4;
       targetCtx.stroke();
 
-      // Acorn cap
       targetCtx.fillStyle = '#593111';
       targetCtx.beginPath();
       targetCtx.ellipse(cx, cy - rad * 0.36, rad * 0.78, rad * 0.34, 0, Math.PI, Math.PI * 2);
       targetCtx.fill();
       targetCtx.fillRect(cx - rad * 0.78, cy - rad * 0.38, rad * 1.56, rad * 0.18);
 
-      // Stem
       targetCtx.strokeStyle = '#593111';
       targetCtx.lineWidth = 2.2;
       targetCtx.beginPath();
@@ -1147,7 +1195,7 @@
       ctx.translate((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp);
     }
 
-    // 1. Outer material frame with metallic/wood sheen
+    // 1. Outer frame
     const frameGrad = ctx.createLinearGradient(0, 0, cssW, cssH);
     frameGrad.addColorStop(0, pal.frameOuter);
     frameGrad.addColorStop(0.5, pal.frameInner);
@@ -1155,7 +1203,7 @@
     ctx.fillStyle = frameGrad;
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // 2. Recessed board pit with subtle vertical plank/panel depth
+    // 2. Recessed pit
     const gridW = cellSize * COLS;
     const gridH = cellSize * ROWS;
     ctx.fillStyle = pal.boardVoid;
@@ -1166,7 +1214,6 @@
       ctx.fillRect(originX + c * cellSize, originY, cellSize, gridH);
     }
 
-    // Subtle grid lines
     ctx.strokeStyle = pal.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1182,14 +1229,13 @@
     }
     ctx.stroke();
 
-    // Inner recessed shadow along top & left of the canyon pit
     const topShadow = ctx.createLinearGradient(0, originY, 0, originY + cellSize * 1.4);
     topShadow.addColorStop(0, 'rgba(0,0,0,0.55)');
     topShadow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topShadow;
     ctx.fillRect(originX, originY, gridW, cellSize * 1.4);
 
-    // 3. Static board cells using cached high-DPI procedural sprites
+    // 3. Static board cells
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const spritePx = cellSize * dpr;
     for (let r = 0; r < ROWS; r++) {
@@ -1204,27 +1250,10 @@
       }
     }
 
-    // 4. Active piece drop guide beam, Ghost piece & 5-block special radius preview
+    // 4. Ghost piece, special radius preview & Active piece (NO aiming beam)
     if (activePiece && !isGameOver) {
       const cells = pieceCells(activePiece);
-      const minCol = Math.min(...cells.map((pt) => pt[0]));
-      const maxCol = Math.max(...cells.map((pt) => pt[0]));
-      const minRow = Math.min(...cells.map((pt) => pt[1]));
 
-      // Faint vertical alignment beam from piece down to ghost
-      const beamTop = originY + Math.max(0, minRow) * cellSize;
-      const beamBottom = originY + (ghostY + 1) * cellSize;
-      if (beamBottom > beamTop) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-        ctx.fillRect(
-          originX + minCol * cellSize,
-          beamTop,
-          (maxCol - minCol + 1) * cellSize,
-          beamBottom - beamTop
-        );
-      }
-
-      // Ghost Piece
       const ghost = { ...activePiece, y: ghostY };
       for (const [cx, cy] of pieceCells(ghost)) {
         if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) {
@@ -1238,11 +1267,11 @@
         }
       }
 
-      // 5-block diameter circle preview around Ghost for BOMB and NUT
+      // Dashed circle preview: 7-block diameter for BOMB, 5-block diameter for NUT
       if (activePiece.type === 'BOMB' || activePiece.type === 'NUT') {
         const gcx = originX + (activePiece.x + 1) * cellSize;
         const gcy = originY + (ghostY + 1) * cellSize;
-        const previewR = 2.5 * cellSize;
+        const previewR = (activePiece.type === 'BOMB' ? 3.5 : 2.5) * cellSize;
         ctx.save();
         ctx.strokeStyle = activePiece.type === 'BOMB'
           ? 'rgba(255, 110, 50, 0.72)'
@@ -1255,7 +1284,6 @@
         ctx.restore();
       }
 
-      // 5. Active falling piece
       if (activePiece.type === 'BOMB' || activePiece.type === 'NUT') {
         drawSpecialToken(
           ctx,
@@ -1276,7 +1304,7 @@
       }
     }
 
-    // 6. Row explosion flashes
+    // 5. Row explosion flashes
     for (const f of flashRows) {
       const a = Math.max(0, 1 - f.progress);
       const y = originY + f.row * cellSize;
@@ -1303,7 +1331,7 @@
       }
     }
 
-    // 7. Radial Shockwaves (Bomb & Nut)
+    // 6. Radial Shockwaves
     for (const s of shockwaves) {
       const a = Math.max(0, s.life / s.maxLife);
       ctx.save();
@@ -1316,7 +1344,7 @@
       ctx.restore();
     }
 
-    // 8. Particles
+    // 7. Particles
     for (const p of particles) {
       const a = Math.max(0, p.life / p.maxLife);
       const px = originX + p.x * cellSize;
@@ -1369,7 +1397,7 @@
       ctx.restore();
     }
 
-    // 9. Floating Score Popups
+    // 8. Floating Score Popups
     for (const ft of floatingTexts) {
       const a = Math.max(0, ft.life / ft.maxLife);
       const fx = originX + ft.x * cellSize;
@@ -1389,7 +1417,6 @@
   }
 
   function drawNextPreview() {
-    const pal = PALETTES[settings.material];
     const w = nextCanvas.width;
     const h = nextCanvas.height;
     nextCtx.clearRect(0, 0, w, h);
@@ -1404,7 +1431,7 @@
     const ys = cells.map((c) => c[1]);
     const minX = Math.min(...xs), maxX = Math.max(...xs);
     const minY = Math.min(...ys), maxY = Math.max(...ys);
-    const span = Math.max(4.5, maxX - minX + 1.4, maxY - minY + 1.4);
+    const span = Math.max(5.2, maxX - minX + 1.4, maxY - minY + 1.4);
     const cSz = Math.min(w / span, h / span);
     const sx = (w - (maxX - minX + 1) * cSz) / 2;
     const sy = (h - (maxY - minY + 1) * cSz) / 2;
@@ -1510,6 +1537,8 @@ ${t.newRecord}` : '');
     const t = I18N[settings.language];
     document.getElementById('lblSettingsTitle').textContent = t.settings;
     document.getElementById('lblMaterialSec').textContent = t.materialSec;
+    document.getElementById('lblDiffSec').textContent = t.diffSec;
+    document.getElementById('lblDiffHint').textContent = t.diffHints[settings.difficulty];
     document.getElementById('lblHapticsSec').textContent = t.hapticsSec;
     document.getElementById('lblSoundSec').textContent = t.soundSec;
     document.getElementById('lblSoundStatus').textContent = settings.soundEnabled ? t.soundOn : t.soundOff;
@@ -1518,6 +1547,7 @@ ${t.newRecord}` : '');
     document.getElementById('lblAuthorSec').textContent = t.authorSec;
     document.getElementById('btnCloseSettings').textContent = t.close;
 
+    // Materials
     const matGrid = document.getElementById('materialGrid');
     matGrid.innerHTML = '';
     for (const mat of MATERIALS) {
@@ -1538,6 +1568,24 @@ ${t.newRecord}` : '');
       matGrid.appendChild(div);
     }
 
+    // Difficulty levels
+    const diffRow = document.getElementById('diffRow');
+    diffRow.innerHTML = '';
+    for (const diff of DIFFICULTIES) {
+      const btn = document.createElement('button');
+      btn.className = `seg-btn ${settings.difficulty === diff ? 'selected' : ''}`;
+      btn.textContent = t.difficulties[diff];
+      btn.onclick = () => {
+        settings.difficulty = diff;
+        const cfg = getDiffCfg();
+        nextSpecialTarget = Math.min(nextSpecialTarget, cfg.specialMaxGap);
+        saveSettings();
+        renderSettingsModal();
+      };
+      diffRow.appendChild(btn);
+    }
+
+    // Haptics
     const hapRow = document.getElementById('hapticRow');
     hapRow.innerHTML = '';
     t.haptics.forEach((label, idx) => {
@@ -1553,6 +1601,7 @@ ${t.newRecord}` : '');
       hapRow.appendChild(btn);
     });
 
+    // Language
     const langRow = document.getElementById('langRow');
     langRow.innerHTML = '';
     [['pl', 'Polski (PL)'], ['en', 'English (EN)']].forEach(([code, label]) => {
@@ -1615,40 +1664,88 @@ ${t.newRecord}` : '');
   btnRotate.addEventListener('pointerup', () => btnRotate.classList.remove('pressed'));
   btnRotate.addEventListener('pointercancel', () => btnRotate.classList.remove('pressed'));
 
-  // Board drag gestures
-  let dragActive = false, lastX = 0, lastY = 0, accX = 0, accY = 0, droppedThisGesture = false;
+  // Unified board gesture detector: Drag (horizontal), Swipe down (Hard Drop), Double-Tap (Rotate)
+  let pointerId = null;
+  let downX = 0, downY = 0;
+  let lastX = 0, lastY = 0;
+  let accX = 0, accY = 0;
+  let isDragging = false;
+  let droppedThisGesture = false;
+  let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
+  const TOUCH_SLOP = 10;
+  const DOUBLE_TAP_MS = 320;
+  const DOUBLE_TAP_DIST = 64;
+
   boardCanvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     unlockAudio();
-    dragActive = true;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    accX = 0; accY = 0; droppedThisGesture = false;
+    if (pointerId !== null) return;
+    pointerId = e.pointerId;
+    downX = lastX = e.clientX;
+    downY = lastY = e.clientY;
+    accX = 0;
+    accY = 0;
+    isDragging = false;
+    droppedThisGesture = false;
   });
+
   boardCanvas.addEventListener('pointermove', (e) => {
-    if (!dragActive) return;
+    if (e.pointerId !== pointerId) return;
     e.preventDefault();
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    accX += dx;
-    accY += dy;
 
-    const stepPx = Math.max(9, cellSize * 1.1);
-    while (Math.abs(accX) >= stepPx) {
-      if (accX > 0) { moveHorizontal(1); accX -= stepPx; }
-      else { moveHorizontal(-1); accX += stepPx; }
-      accY = 0;
+    if (!isDragging) {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (moved > TOUCH_SLOP) {
+        isDragging = true;
+        lastTapTime = 0;
+      }
     }
-    if (!droppedThisGesture && accY > cellSize * 4.2 && Math.abs(accX) < cellSize * 1.2) {
-      droppedThisGesture = true;
-      hardDrop();
+
+    if (isDragging) {
+      accX += dx;
+      accY += dy;
+
+      const stepPx = Math.max(9, cellSize * 1.1);
+      while (Math.abs(accX) >= stepPx) {
+        if (accX > 0) { moveHorizontal(1); accX -= stepPx; }
+        else { moveHorizontal(-1); accX += stepPx; }
+        accY = 0;
+      }
+      if (!droppedThisGesture && accY > cellSize * 4.2 && Math.abs(accX) < cellSize * 1.2) {
+        droppedThisGesture = true;
+        hardDrop();
+      }
     }
   });
-  const endDrag = () => { dragActive = false; };
-  boardCanvas.addEventListener('pointerup', endDrag);
-  boardCanvas.addEventListener('pointercancel', endDrag);
+
+  boardCanvas.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== pointerId) return;
+    e.preventDefault();
+    if (!isDragging) {
+      const now = performance.now();
+      const dist = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY);
+      if (now - lastTapTime <= DOUBLE_TAP_MS && dist <= DOUBLE_TAP_DIST) {
+        rotatePiece();
+        lastTapTime = 0;
+      } else {
+        lastTapTime = now;
+        lastTapX = e.clientX;
+        lastTapY = e.clientY;
+      }
+    }
+    pointerId = null;
+    isDragging = false;
+  });
+
+  boardCanvas.addEventListener('pointercancel', (e) => {
+    if (e.pointerId !== pointerId) return;
+    pointerId = null;
+    isDragging = false;
+  });
 
   document.getElementById('btnPause').onclick = () => {
     unlockAudio();
@@ -1723,8 +1820,7 @@ ${t.newRecord}` : '');
         document.getElementById('valTime').textContent = formatTime(elapsedSec);
       }
 
-      const baseTick = Math.max(130, 540 - (level - 1) * 45);
-      const effTick = fastDropActive ? Math.min(baseTick, 42) : baseTick;
+      const effTick = fastDropActive ? FAST_DROP_TICK_MS : DROP_TICK_MS;
       gravityAcc += dtMs;
       if (gravityAcc >= effTick) {
         gravityAcc = 0;

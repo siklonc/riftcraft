@@ -1,7 +1,7 @@
 {
   "name": "Rift Craft",
   "short_name": "Rift Craft",
-  "description": "Tactile block puzzle game with natural materials, carved rifts, bombs, acorns, and material-specific physics.",
+  "description": "Tactile block puzzle game with natural materials, carved rifts, bombs, seeds, and material-specific physics.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
